@@ -1353,9 +1353,55 @@ def get_map():
     return _view_map()
 
 
+ZONE_MODE_TIMEOUT_S = 8      # hasta que el robot informa workMode 35 tras get_map mask 2
+ZONE_START_TIMEOUT_S = 15    # hasta que informa workMode 30 (limpiando por zonas)
+
+
+async def _wait_work_mode(modes, timeout_s: float) -> bool:
+    end = time.time() + timeout_s
+    while time.time() < end:
+        if robot.state.work_mode in modes:
+            return True
+        await asyncio.sleep(0.25)
+    return False
+
+
+async def _clean_zones(ids) -> dict:
+    """Limpia ahora las zonas de limpieza del mapa activo (o solo las de `ids`).
+    Gen. nueva (7090…): el robot solo acepta set_area en «zonas listas» (workMode 35, al que entra con
+    get_map mask 2) y para el mapa activo; fuera de ese modo la descarta en silencio y set_mode 6/1 no
+    hace nada. Secuencia de la app oficial: get_map mask 2 -> set_area -> set_mode 6/1."""
+    mh = _map_head_id()
+    zs = zones.cleaning_zones(mh, ids)
+    if not zs:
+        return {"ok": False, "error": "no hay zonas de limpieza en el mapa activo"}
+    if LEGACY:   # la gen. legacy limpia las zonas con set_area area_type 3 (conga_core/legacy)
+        return {"ok": True, "result": robot.command(cmd.set_area(zs, mh, top_area_type=3))}
+    if LOCAL_API:
+        return {"ok": False, "error": "limpieza por zonas no disponible en este modelo"}
+    if robot.state.state not in ("idle", "docked"):
+        return {"ok": False, "error": "el robot debe estar en reposo o en la base"}
+    robot.command(cmd.zone_mode(mh))
+    if not await _wait_work_mode({cmd.AREA_IDLE_MODE}, ZONE_MODE_TIMEOUT_S):
+        return {"ok": False, "error": f"el robot no entró en modo zonas (workMode={robot.state.work_mode})"}
+    robot.command(cmd.set_area(zs, mh, top_area_type=3))
+    await asyncio.sleep(1.5)     # que guarde las zonas antes de arrancar
+    robot.command(cmd.start_zones())
+    if not await _wait_work_mode({cmd.AREA_CLEAN_MODE}, ZONE_START_TIMEOUT_S):
+        return {"ok": False, "error": f"el robot no arrancó la limpieza por zonas (workMode={robot.state.work_mode})"}
+    return {"ok": True, "zones": [z["id"] for z in zs]}
+
+
 @app.post("/api/command")
 async def post_command(payload: dict):
     action = payload.get("action")
+    if action == "clean_zones":
+        res = await _clean_zones(payload.get("zones"))
+        if res.get("ok"):
+            _clean_trigger["ts"] = time.time()
+            _clean_trigger["rooms"] = []
+        await broadcast()
+        return res
     try:
         control = build(action, payload)
     except (KeyError, ValueError) as e:
