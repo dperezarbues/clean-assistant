@@ -101,6 +101,11 @@ class RealRobot:
             self.log("  [robot] este modelo limpia habitaciones ejecutando un plan (como su app)")
         elif control.get("control") == "set_preference":
             self._prefs[control.get("ctrltype")] = control.get("value")
+        elif (control.get("control") == "set_mode" and control.get("type") == 2
+                and control.get("value") in (1, 2) and self.state.work_mode in cmd.MODE_TYPE):
+            # pausar/reanudar (cmd.pause/resume, tipo 2 genérico) -> el tipo del modo en curso, como la
+            # app oficial; con el 2 fijo, reanudar una global o por zonas arrancaba un fregado
+            control = dict(control, type=cmd.mode_type_for(self.state.work_mode))
         with self._lock:
             sock = self._sock
         if not sock:
