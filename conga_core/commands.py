@@ -85,6 +85,40 @@ def home():         return {"control": "set_mode", "mapid": 0, "type": 3, "value
 def cancel_home():  return {"control": "set_mode", "mapid": 0, "type": 3, "value": 0}
 
 
+# workMode -> `type` de set_mode, como la app oficial (com.irobotix.common.robot.a.a(int)): pausar y
+# reanudar llevan el tipo del modo EN CURSO, no un tipo fijo. Con el 2 fijo, un 7090 en limpieza global
+# (workMode 1/4) o por zonas (30/31) arrancaba un fregado al reanudar (workMode 36).
+_MODE_TYPE_GROUPS = (
+    ((0, 1, 2, 4, 5, 10, 11), 0),          # global: inactivo, limpiando, pausa, vuelta a la base
+    ((25, 26, 27, 28, 29), 1),             # bordes
+    ((36, 37, 38, 39, 40), 2),             # fregado
+    ((7, 9, 12, 13, 14, 15), 4),           # navegación / ir a un punto
+    ((20, 21, 22, 23), 5),                 # espiral / punto
+    ((30, 31, 32, 33, 34, 35), 6),         # zonas: 30 limpiando, 31 pausa, 35 zonas listas
+    ((45, 46, 47, 48, 49), 7),             # explorar / mapa nuevo
+    (tuple(range(81, 86)), 13), (tuple(range(86, 91)), 14), (tuple(range(91, 96)), 15),
+)
+MODE_TYPE = {wm: t for modes, t in _MODE_TYPE_GROUPS for wm in modes}
+AREA_IDLE_MODE, AREA_CLEAN_MODE = 35, 30   # workMode tras get_map mask 2 / con la limpieza por zonas en marcha
+
+
+def mode_type_for(work_mode, default: int = 2) -> int:
+    """`type` de set_mode para pausar/reanudar en el workMode actual (2 si no se conoce: lo de antes)."""
+    return MODE_TYPE.get(work_mode, default)
+
+
+def zone_mode(map_head_id: int):
+    """Entra en «zonas listas» (workMode 35): el robot solo acepta set_area en ese modo y para el mapa
+    activo; si no, la descarta en silencio y set_mode 6/1 no hace nada. Es lo que envía la app oficial
+    al pulsar «Hecho» en el editor de zonas. Para cualquier limpieza en curso: solo en reposo/base."""
+    return {"control": "get_map", "mask": 2, "mapid": int(map_head_id), "type": 0}
+
+
+def start_zones():
+    """Arranca la limpieza de las zonas recibidas con set_area (en workMode 35)."""
+    return {"control": "set_mode", "mapid": 0, "type": 6, "value": 1}
+
+
 def select_mode(name: str):
     """Selecciona el TIPO de limpieza (Auto, Fregado, Bordes, Espiral...)."""
     return {"control": "set_mode", "mapid": 0, "type": CLEAN_MODES[name], "value": 4}

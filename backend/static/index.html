@@ -765,6 +765,9 @@
   "Renombrar zona":{en:"Rename zone",pt:"Renomear zona",fr:"Renommer la zone",pl:"Zmień nazwę strefy",de:"Zone umbenennen",it:"Rinomina zona",nl:"Zone hernoemen",ca:"Reanomenar zona"},
   "Renombrar":{en:"Rename",pt:"Renomear",fr:"Renommer",pl:"Zmień nazwę",de:"Umbenennen",it:"Rinomina",nl:"Hernoemen",ca:"Reanomenar"},
   "Borrar zona":{en:"Delete zone",pt:"Eliminar zona",fr:"Supprimer la zone",pl:"Usuń strefę",de:"Zone löschen",it:"Elimina zona",nl:"Zone verwijderen",ca:"Esborrar zona"},
+  "Limpiar esta zona ahora":{en:"Clean this zone now",pt:"Limpar esta zona agora",fr:"Nettoyer cette zone maintenant",pl:"Posprzątaj tę strefę teraz",de:"Diese Zone jetzt reinigen",it:"Pulisci questa zona ora",nl:"Deze zone nu schoonmaken",ca:"Netejar aquesta zona ara"},
+  "Limpiar":{en:"Clean",pt:"Limpar",fr:"Nettoyer",pl:"Posprzątaj",de:"Reinigen",it:"Pulisci",nl:"Schoonmaken",ca:"Netejar"},
+  "No se pudo limpiar la zona":{en:"Could not clean the zone",pt:"Não foi possível limpar a zona",fr:"Impossible de nettoyer la zone",pl:"Nie udało się posprzątać strefy",de:"Zone konnte nicht gereinigt werden",it:"Impossibile pulire la zona",nl:"Kon de zone niet schoonmaken",ca:"No s'ha pogut netejar la zona"},
   "Borrar":{en:"Delete",pt:"Eliminar",fr:"Supprimer",pl:"Usuń",de:"Löschen",it:"Elimina",nl:"Verwijderen",ca:"Esborrar"},
   "Editar habitaciones":{en:"Edit rooms",pt:"Editar divisões",fr:"Modifier les pièces",pl:"Edytuj pomieszczenia",de:"Räume bearbeiten",it:"Modifica stanze",nl:"Kamers bewerken",ca:"Editar habitacions"},
   "Une dos habitaciones en una, o separa una dibujando una línea de corte sobre el mapa.":{en:"Merge two rooms into one, or split one by drawing a cut line on the map.",pt:"Une duas divisões numa, ou separa uma desenhando uma linha de corte no mapa.",fr:"Fusionnez deux pièces en une, ou divisez-en une en traçant une ligne de coupe sur le plan.",pl:"Połącz dwa pomieszczenia w jedno lub podziel jedno, rysując linię cięcia na mapie.",de:"Führe zwei Räume zu einem zusammen oder teile einen, indem du eine Schnittlinie auf die Karte zeichnest.",it:"Unisci due stanze in una, o dividine una tracciando una linea di taglio sulla mappa.",nl:"Voeg twee kamers samen tot één, of splits er één door een snijlijn op de kaart te tekenen.",ca:"Uneix dues habitacions en una, o separa'n una dibuixant una línia de tall sobre el mapa."},
@@ -1948,12 +1951,20 @@
     ZONES.forEach(function(z){
       var k=ZK[z.kind]||{c:'--faint',l:z.kind}, isSel=(editZone&&editZone.id===z.id);
       var d=document.createElement('div'); d.className='zrow'+(isSel?' zsel':'');
+      var canClean=(z.kind==='clean'||z.kind==='clean2');
       d.innerHTML='<span class="zdot" style="background:var('+k.c+')"></span>'+
         '<div class="zt"><div class="n"></div><div class="k">'+t(k.l)+'</div></div>'+
+        (canClean?'<button class="iconbtn zrun" title="'+t('Limpiar esta zona ahora')+'" aria-label="'+t('Limpiar')+'">▶</button>':'')+
         '<button class="iconbtn zmov" title="'+t('Editar en el mapa (mover / tamaño / rotar)')+'" aria-label="'+t('Editar')+'">'+(isSel?'✓':'✥')+'</button>'+
         '<button class="iconbtn zren" title="'+t('Renombrar zona')+'" aria-label="'+t('Renombrar')+'">✎</button>'+
         '<button class="iconbtn zdel" title="'+t('Borrar zona')+'" aria-label="'+t('Borrar')+'">✕</button>';
       d.querySelector('.n').textContent=z.name;
+      if(canClean) d.querySelector('.zrun').addEventListener('click',function(ev){
+        var b=ev.currentTarget; b.disabled=true;
+        api('clean_zones',{zones:[z.id]}).then(function(res){ b.disabled=false;
+          if(!res.ok) uiAlert(t('No se pudo limpiar la zona')+(res.error?': '+res.error:'')); })
+          .catch(function(){ b.disabled=false; uiAlert(t('No se pudo limpiar la zona')); });
+      });
       d.querySelector('.zmov').addEventListener('click',function(){ isSel?deselectZone():selectZone(z); });
       d.querySelector('.zren').addEventListener('click',function(){
         inlineEdit(d.querySelector('.n'), z.name, function(nv){

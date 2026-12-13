@@ -127,15 +127,21 @@ class RobotState:
 
         if charge == 1:
             st = "docked"
-        elif mode in (5, 47):   # 47: el 6090 vuelve a la base tras mapear (issue #10, @SitoSt)
+        elif mode in (5, 47, 12, 13, 21, 26, 32, 33, 38):
+            # 47: el 6090 vuelve a la base tras mapear (issue #10, @SitoSt); el resto, la vuelta a la base
+            # de cada modo según la app oficial (punto, espiral, bordes, zonas, fregado)
             st = "returning"
-        elif mode in (37, 4):   # 4: pausa con el botón físico en el 3890 (#14, @nmantonio)
+        elif mode in (37, 4, 9, 27, 31, 46):
+            # 4: pausa con el botón físico en el 3890 (#14, @nmantonio) y pausa de la global en el 7090
+            # (APP_MODE_AUTO_PAUSE); 31 = pausa por zonas; el resto, la pausa de cada modo (app oficial)
             st = "paused"
         elif mode == 45:
             # modo automático de mapa nuevo: usa el MISMO workMode para mapear y para la
             # primera limpieza. Si ya está sobre una habitación, está limpiando; si no, mapeando.
             st = "cleaning" if data.get("cleaning_roomId", self.cleaning_room) else "mapping"
-        elif mode in (36, 10, 2, 1):   # 10: el 6090 lo usa a mitad de limpieza (issue #9, @Nitrosito)
+        elif mode in (36, 10, 2, 1, 30, 7, 20, 25):
+            # 10: el 6090 lo usa a mitad de limpieza (issue #9, @Nitrosito); 30 = por zonas, 7 = ir a un
+            # punto, 20 = espiral, 25 = bordes
             st = "cleaning"
         else:
             st = "idle"
