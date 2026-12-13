@@ -108,6 +108,14 @@ class ZoneStore:
     def group_of(self, kind: str) -> str:
         return KINDS[kind][0]
 
+    def cleaning_zones(self, map_head_id: int, ids=None) -> list:
+        """Zonas de limpieza del mapa activo (o solo las de `ids`), en el formato de cmd.set_area."""
+        want = {int(i) for i in ids} if ids else None
+        return [{"points": z["points"], "type": KINDS[z["kind"]][1], "name": z["name"], "id": z["id"]}
+                for z in self.zones
+                if KINDS[z["kind"]][0] == "cleaning" and z.get("mapid") in (map_head_id, None)
+                and (want is None or int(z["id"]) in want)]
+
     def build_command(self, group: str, map_head_id: int):
         """Comando (set_virwall o set_area) con las zonas del grupo DEL MAPA ACTIVO
         (más las heredadas sin mapid, que pertenecen al único mapa de antes)."""
