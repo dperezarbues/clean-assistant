@@ -33,6 +33,8 @@ STR: dict[str, dict[str, str]] = {
                          "nl": "Schoonmaaktijd", "ca": "Temps de neteja"},
     "Posición": {"en": "Position", "pt": "Posição", "fr": "Position", "pl": "Pozycja",
                  "de": "Position", "it": "Posizione", "nl": "Positie", "ca": "Posició"},
+    "Recorrido": {"en": "Route", "pt": "Percurso", "fr": "Trajet", "pl": "Trasa",
+                  "de": "Route", "it": "Percorso", "nl": "Route", "ca": "Recorregut"},
     "Habitación actual": {"en": "Current room", "pt": "Divisão atual", "fr": "Pièce actuelle",
                            "pl": "Aktualne pomieszczenie", "de": "Aktueller Raum",
                            "it": "Stanza attuale", "nl": "Huidige kamer",
