@@ -677,7 +677,9 @@ def _resend_zones_and_prefs():
         return
     try:
         _send_zone_group("restricted")   # no-go + no-mopa
-        _send_zone_group("cleaning")     # zonas de limpieza (una/dos veces)
+        if LEGACY:   # gen. nueva (7090): set_area solo se acepta en workMode 35 (modo zonas), así que
+            #          aquí siempre se rechazaría; las zonas de limpieza se envían al arrancar (_clean_zones)
+            _send_zone_group("cleaning")     # zonas de limpieza (una/dos veces)
         p = mqtt.prefs
         if p.get("fan") in cmd.FAN:
             robot.command(cmd.fan(p["fan"]))
