@@ -18,8 +18,9 @@ LOG_RATE_PER_S = 20.0
 LOG_MAX_LINES = 2000
 
 
-def _fmt(v: float) -> float:
-    return round(v, 4) if math.isfinite(v) else v
+def _fmt(v: float):
+    """Redondea; NaN/inf -> None (JSON no los admite: la lectura big-endian de bytes al azar los da)."""
+    return round(v, 4) if math.isfinite(v) else None
 
 
 def decode_pose(buf: bytes, endian: str) -> dict | None:
@@ -34,6 +35,8 @@ def decode_pose(buf: bytes, endian: str) -> dict | None:
 def _plausible(d: dict) -> bool:
     """Heurística solo informativa (se registran siempre las dos lecturas)."""
     fl = (d["x"], d["y"], d["phi"])
+    if any(v is None for v in fl):
+        return False
     return (d["update"] in (0, 1) and d["map_id"] < 1 << 28 and d["pose_id"] < 1 << 28
             and all(math.isfinite(v) and (v == 0 or abs(v) > 1e-9) for v in fl)
             and abs(d["x"]) < 1000 and abs(d["y"]) < 1000 and abs(d["phi"]) < 20)
