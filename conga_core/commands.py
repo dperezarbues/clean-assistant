@@ -435,3 +435,14 @@ def set_plan_data(map_head_id, rooms, map_name="Interior"):
             for r in rooms]
     return {"control": "setPlanData6090", "mapid": int(map_head_id),
             "mapName": map_name, "roomInfo": info}
+
+
+# Obstáculos detectados por la IA (7090): lista y foto de cada uno. La foto llega como frame binario
+# tipo 5 (conga_core/aiobjects.py). [SUPUESTO] la clave del id en get_ai_object_img (AI_OBJECT_ID_KEY).
+def get_mark_ai_thing():
+    return {"control": "get_mark_ai_thing", "userid": 0}
+
+
+def get_ai_object_img(obj_id: int):
+    from . import aiobjects
+    return {"control": "get_ai_object_img", "userid": 0, aiobjects.IMG_ID_KEY: int(obj_id)}

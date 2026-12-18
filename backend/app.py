@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from conga_core import commands as cmd
@@ -266,7 +267,7 @@ PREFS_PATH = _data("prefs.json")
 # Es el selector de "idioma de entidades" de la Zona de peligro (entityLangSel), NO el selector
 # de idioma de la propia interfaz web (langSel, puramente client-side) -- el front llama a
 # /api/prefs/lang cuando el usuario lo cambia ahí.
-_ui_prefs = {"map_image_live": False, "map_image_interval": 30,
+_ui_prefs = {"ai_objects_mqtt": False, "map_image_live": False, "map_image_interval": 30,
              "resend_before_clean": False, "lang": "es"}
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
@@ -310,6 +311,7 @@ def _load_prefs():
             robot.ota_enforce = 0
         robot.state.auto_upgrade = robot.ota_enforce
     _ui_prefs["map_image_live"] = bool(p.get("map_image_live", False))
+    _ui_prefs["ai_objects_mqtt"] = bool(p.get("ai_objects_mqtt", False))
     _ui_prefs["map_image_interval"] = _clamp_map_interval(p.get("map_image_interval", 30))
     _ui_prefs["resend_before_clean"] = bool(p.get("resend_before_clean", False))
     _ui_prefs["lang"] = p.get("lang") if p.get("lang") in VALID_LANGS else "es"
@@ -327,6 +329,7 @@ def _save_prefs():
                        "base_type": robot.state.base_type,
                        "ota": getattr(robot, "ota_enforce", 0),
                        "map_image_live": _ui_prefs["map_image_live"],
+                       "ai_objects_mqtt": _ui_prefs["ai_objects_mqtt"],
                        "map_image_interval": _ui_prefs["map_image_interval"],
                        "resend_before_clean": _ui_prefs["resend_before_clean"],
                        "lang": _ui_prefs["lang"],
@@ -1151,6 +1154,12 @@ async def lifespan(app: FastAPI):
         if saved_link:
             robot.link = saved_link
 
+    if getattr(robot, "ai", None) is not None:
+        def _ai_changed(rec):
+            if _ui_prefs["ai_objects_mqtt"] and rec.get("photo"):
+                from backend import ai_mqtt
+                ai_mqtt.publish(mqtt, robot.ai, rec)
+        robot.ai.on_change = _ai_changed
     robot.on_update = on_update
     robot.on_map = on_map
     robot.on_pose = lambda: asyncio.run_coroutine_threadsafe(broadcast_pose(), loop)
@@ -1430,6 +1439,35 @@ async def post_command(payload: dict):
     return {"ok": True, "sent": control, "result": result}
 
 
+# ------- obstáculos de la IA con foto (solo robots que los informan: gen. nueva, p. ej. 7090) -------
+@app.get("/api/ai-objects")
+def get_ai_objects():
+    store = getattr(robot, "ai", None)
+    return {"supported": store is not None, "mqtt": _ui_prefs["ai_objects_mqtt"],
+            "objects": store.list() if store else []}
+
+
+@app.get("/api/ai-objects/{oid}.jpg")
+def get_ai_object_photo(oid: int):
+    store = getattr(robot, "ai", None)
+    rec = store.get(oid) if store else None
+    path = store.photo_path(oid) if rec else None
+    if not rec or not rec.get("photo") or not os.path.isfile(path):
+        return JSONResponse({"ok": False, "error": "sin foto"}, status_code=404)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.post("/api/ai-objects/refresh")
+async def refresh_ai_objects(payload: dict = None):
+    """Pide al robot la lista de obstáculos (get_mark_ai_thing) y, con {"id": n}, la foto de uno."""
+    if not hasattr(robot, "request_ai_photo"):
+        return {"ok": False, "error": "este robot no informa de obstáculos de la IA"}
+    oid = (payload or {}).get("id")
+    if oid is not None:
+        return {"ok": True, "result": robot.request_ai_photo(int(oid))}
+    return {"ok": True, "result": robot.command(cmd.get_mark_ai_thing())}
+
+
 @app.get("/api/history")
 def get_history():
     from conga_core.state import _warn_message
@@ -1506,6 +1544,17 @@ async def set_map_image_live(payload: dict):
     _save_prefs()
     mqtt.publish_map_image(force=True)
     return {"ok": True, "map_image_live": mqtt.map_image_live}
+
+
+@app.post("/api/prefs/ai_objects_mqtt")
+async def set_ai_objects_mqtt(payload: dict):
+    """Publica la última foto de obstáculo de la IA como entidad `image` de HA. OFF por defecto."""
+    from backend import ai_mqtt
+    on = _ui_prefs["ai_objects_mqtt"] = bool(payload.get("value"))
+    _save_prefs()
+    if not on:
+        ai_mqtt.remove(mqtt)
+    return {"ok": True, "ai_objects_mqtt": on}
 
 
 @app.post("/api/prefs/map_image_interval")
