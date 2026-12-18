@@ -105,6 +105,8 @@ STR: dict[str, dict[str, str]] = {
     #   habitación/horario en sí es dato del usuario y no se traduce) —
     "Limpiar": {"en": "Clean", "pt": "Limpar", "fr": "Nettoyer", "pl": "Sprzątaj",
                 "de": "Reinigen", "it": "Pulisci", "nl": "Schoonmaken", "ca": "Netejar"},
+    "Limpiar zona": {"en": "Clean zone", "pt": "Limpar zona", "fr": "Nettoyer la zone", "pl": "Sprzątaj strefę",
+                     "de": "Zone reinigen", "it": "Pulisci zona", "nl": "Zone schoonmaken", "ca": "Netejar zona"},
     "Horario": {"en": "Schedule", "pt": "Horário", "fr": "Horaire", "pl": "Harmonogram",
                 "de": "Zeitplan", "it": "Programmazione", "nl": "Schema", "ca": "Horari"},
     "Ejecutar": {"en": "Run", "pt": "Executar", "fr": "Exécuter", "pl": "Uruchom",
