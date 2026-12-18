@@ -266,7 +266,7 @@ PREFS_PATH = _data("prefs.json")
 # Es el selector de "idioma de entidades" de la Zona de peligro (entityLangSel), NO el selector
 # de idioma de la propia interfaz web (langSel, puramente client-side) -- el front llama a
 # /api/prefs/lang cuando el usuario lo cambia ahí.
-_ui_prefs = {"map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False,
+_ui_prefs = {"map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True,
              "resend_before_clean": False, "lang": "es"}
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
@@ -313,6 +313,7 @@ def _load_prefs():
     _ui_prefs["map_image_interval"] = _clamp_map_interval(p.get("map_image_interval", 30))
     _ui_prefs["live_trail_mqtt"] = bool(p.get("live_trail_mqtt", False))
     _ui_prefs["frame_capture"] = bool(p.get("frame_capture", False))
+    _ui_prefs["fast_pose"] = bool(p.get("fast_pose", True))
     _ui_prefs["resend_before_clean"] = bool(p.get("resend_before_clean", False))
     _ui_prefs["lang"] = p.get("lang") if p.get("lang") in VALID_LANGS else "es"
     cp = p.get("clean_prefs")
@@ -332,6 +333,7 @@ def _save_prefs():
                        "map_image_interval": _ui_prefs["map_image_interval"],
                        "live_trail_mqtt": _ui_prefs["live_trail_mqtt"],
                        "frame_capture": _ui_prefs["frame_capture"],
+                       "fast_pose": _ui_prefs["fast_pose"],
                        "resend_before_clean": _ui_prefs["resend_before_clean"],
                        "lang": _ui_prefs["lang"],
                        "clean_prefs": {k: mqtt.prefs.get(k) for k in _CLEAN_PREF_KEYS}}, f)
@@ -646,6 +648,9 @@ mqtt = MqttBridge(robot, schedules, env, _map_head_id, _rooms_meta, persist=_sav
 mqtt.map_image_live = _ui_prefs["map_image_live"]     # mapa en vivo como imagen: OFF por defecto
 mqtt.map_image_live_s = _ui_prefs["map_image_interval"]  # intervalo del mapa en vivo, 5-30 s
 mqtt.live_trail_mqtt = _ui_prefs["live_trail_mqtt"]   # recorrido/zona limpiada por MQTT: OFF por defecto
+if hasattr(robot, "fast_pose"):
+    robot.fast_pose = _ui_prefs["fast_pose"]           # pose rápida del 7090 (G3b); sin frames rápidos no cambia nada
+    robot.fast_pose_hz = float(os.environ.get("CA_FAST_POSE_HZ", "1") or 1)
 if getattr(robot, "framecap", None) is not None and _ui_prefs["frame_capture"]:
     robot.framecap.enabled = True                      # captura pasiva de frames (notes/27): OFF por defecto
 mqtt.view_provider = lambda: view_settings            # la imagen sale con la misma vista que la UI
@@ -1545,13 +1550,32 @@ async def set_frame_capture(payload: dict):
     return {"ok": True, "frame_capture": fc.enabled}
 
 
+@app.post("/api/prefs/fast_pose")
+async def set_fast_pose(payload: dict):
+    """Pose rápida (frames binarios syn_no_cache a ~1 Hz, ver conga_core/fastpose.py). Solo el 7090
+    (RealRobot). Sin esos frames no cambia nada. Apagarla vuelve a la pose lenta (frame de mapa)."""
+    if not hasattr(robot, "fast_pose"):
+        return {"ok": False, "error": "unsupported"}
+    on = bool(payload.get("value"))
+    _ui_prefs["fast_pose"] = on
+    _save_prefs()
+    robot.fast_pose = on
+    if not on:
+        robot._fast.reset()
+    return {"ok": True, "fast_pose": on}
+
+
 @app.get("/api/debug/frames")
 async def debug_frames(last: int = 50):
     """Resumen + últimos frames capturados (solo lectura)."""
     fc = getattr(robot, "framecap", None)
     if fc is None:
         return {"enabled": False, "supported": False}
-    return fc.snapshot(max(0, min(last, 500)))
+    out = fc.snapshot(max(0, min(last, 500)))
+    fs = getattr(robot, "_fast", None)
+    if fs is not None:
+        out["fast_pose"] = {"enabled": robot.fast_pose, **fs.info()}
+    return out
 
 
 @app.post("/api/prefs/map_image_interval")
