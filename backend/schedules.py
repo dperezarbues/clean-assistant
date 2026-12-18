@@ -5,6 +5,7 @@ rooms:[{room, fan, water, mop, twice}]}. Se persisten en schedules.json y se
 sincronizan con el robot con setOrder6090 (por orderid estable) / deleteOrder6090.
 """
 from __future__ import annotations
+import datetime
 import json
 import os
 import time
@@ -29,6 +30,73 @@ def app_order_name(mins: int) -> str:
     return f"App · {(mins // 60) % 24:02d}:{mins % 60:02d}"
 
 
+def _date_for(mins: int, wd: int, now=None) -> datetime.date:
+    """Próxima fecha (dentro de 7 días) con ese día de la semana (bit) a esa hora; informativa."""
+    now = now or datetime.datetime.now()
+    for add in range(8):
+        d = now.date() + datetime.timedelta(days=add)
+        if cmd._weekday([cmd.day_key(d)]) & wd and \
+                datetime.datetime.combine(d, datetime.time(mins // 60 % 24, mins % 60)) >= now:
+            return d
+    return now.date()
+
+
+def derive_exec(plan: dict) -> str:
+    """«ca» si algún paso lleva zonas/todo o hay más de un paso (lo ejecuta CA); si no «robot» (nativo)."""
+    steps = plan.get("steps") or []
+    if len(steps) > 1:
+        return "ca"
+    if steps and (steps[0].get("target") or {}).get("type", "rooms") != "rooms":
+        return "ca"
+    return "robot"
+
+
+def is_native(plan: dict) -> bool:
+    """¿Se guarda en el robot (setOrder6090)? No si lo ejecuta CA, ni si no tiene hora (rutina manual)."""
+    return derive_exec(plan) == "robot" and bool(plan.get("time"))
+
+
+def normalize_once(plan: dict, now=None) -> dict:
+    """Plan «una vez»: fija `date` (la próxima ocurrencia si falta) y `days` = [ese día]. Si ya hay
+    un único día sin fecha, la fecha es la próxima vez que cae ese día."""
+    if not plan.get("once"):
+        return plan
+    now = now or datetime.datetime.now()
+    days = plan.get("days") or []
+    if not plan.get("date"):
+        if len(days) == 1 and cmd._weekday(days):
+            plan["date"] = _date_for(cmd._daytime(plan["time"]), cmd._weekday(days), now).isoformat()
+        else:
+            plan["date"] = cmd.next_occurrence(plan.get("time", "0:00"), now).isoformat()
+    try:
+        plan["days"] = [cmd.day_key(datetime.date.fromisoformat(plan["date"]))]
+    except ValueError:
+        pass
+    return plan
+
+
+def validate(plan: dict, now=None) -> list[str]:
+    """Errores de un plan (lista vacía = válido). Hoy: reglas de «una vez»."""
+    errs = []
+    if plan.get("once"):
+        if not plan.get("time"):
+            errs.append("una vez: falta la hora")
+        days = plan.get("days") or []
+        if len(days) > 1:
+            errs.append("una vez: solo un día")
+        if plan.get("date"):
+            try:
+                d = datetime.date.fromisoformat(plan["date"])
+                today = (now or datetime.datetime.now()).date()
+                if d < today or (d - today).days > 7:
+                    errs.append("una vez: la fecha debe estar en los próximos 7 días")
+                elif len(days) == 1 and cmd._weekday(days) != cmd._weekday([cmd.day_key(d)]):
+                    errs.append("una vez: el día no coincide con la fecha")
+            except ValueError:
+                errs.append("una vez: fecha no válida")
+    return errs
+
+
 def plan_from_order(order: dict, mapid) -> dict:
     """Convierte un horario del robot (getOrder6090) en un plan de Clean Assistant.
     El robot guarda la hora en UTC; se pasa a local para mostrarla/guardarla en CA."""
@@ -43,7 +111,15 @@ def plan_from_order(order: dict, mapid) -> dict:
                       "twice": bool(r.get("twiceclean"))})
     # los horarios de la app oficial pueden llegar sin nombre: «App · 13:17» se entiende mejor que el
     # número interno («Horario 1795954623», #30)
-    return {"name": order.get("order_name") or app_order_name(mins),
+    # repeat 0 + UN solo día = «una vez» (el robot se desactiva solo al disparar). Con varios bits y
+    # repeat 0 el robot lo trata como semanal, así que no es «una vez». Antes se perdía `repeat` y un
+    # horario de la app de un solo uso se re-subía como semanal al editarlo/activarlo.
+    once = int(order.get("repeat", 1) or 0) == 0 and wd != 0 and wd & (wd - 1) == 0
+    extra = {}
+    if once:
+        extra = {"once": True,
+                 "date": _date_for(mins, wd).isoformat()}
+    return {**extra, "name": order.get("order_name") or app_order_name(mins),
             "time": f"{(mins // 60) % 24:02d}:{mins % 60:02d}",
             "days": [k for k, b in _WD_REV if wd & b], "rooms": rooms,
             "enable": bool(order.get("enable", 1)), "mapid": mapid,
@@ -149,6 +225,7 @@ class ScheduleStore:
             # id único por mapa: un mismo nombre en dos mapas no colisiona
             plan["id"] = f"{base}_{plan['mapid']}" if plan.get("mapid") else base
         plan.setdefault("enable", True)
+        plan["exec"] = derive_exec(plan)   # calculado al guardar: el usuario nunca lo elige
         self.plans = [p for p in self.plans if p.get("id") != plan["id"]] + [plan]
         self._save()
         return plan
@@ -189,10 +266,33 @@ class ScheduleStore:
             self._save()
         return p
 
+    def mark_run(self, pid: str, status: str, ts=None, step=None) -> dict | None:
+        """Anota el resultado de la última ejecución (done|aborted|missed|failed). Un «una vez»
+        queda consumido: se desactiva (el robot ya lo hizo por su lado si era nativo)."""
+        p = next((x for x in self.plans if x.get("id") == pid), None)
+        if p:
+            p["last_run"] = {"ts": ts or time.time(), "status": status, "step": step}
+            if p.get("once"):
+                p["enable"] = False
+            self._save()
+        return p
+
     # --- comandos para el robot ---
+    def is_native(self, plan: dict) -> bool:
+        return is_native(plan)
+
     def order_command(self, plan: dict, map_head_id: int, rooms_meta=None):
         # el horario se guarda en SU mapa (mapid del plan), no en el activo
         mid = plan.get("mapid") or map_head_id
+        if not plan.get("rooms") and plan.get("steps"):
+            # plan nativo de un solo paso de habitaciones: los ajustes del paso van a cada habitación
+            st = plan["steps"][0]
+            sett = st.get("settings") or {}
+            plan = {**plan, "rooms": [{"room": r, "fan": sett.get("fan", "Normal"),
+                                       "water": sett.get("water", "Medio"),
+                                       "mop": sett.get("mop", "Estándar"),
+                                       "twice": bool(sett.get("twice"))}
+                                      for r in (st.get("target") or {}).get("rooms", [])]}
         return cmd.build_order(plan, mid, rooms_meta, plan.get("enable", True),
                                project_type=self.project_type())
 
