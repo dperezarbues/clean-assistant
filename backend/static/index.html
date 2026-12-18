@@ -518,6 +518,12 @@
           <span class="hint" id="histPageTxt" style="flex:1;text-align:center;font-size:12px;margin:0"></span>
           <button class="btn ghost" id="histNext" style="width:auto;padding:6px 12px;font-size:12px">Siguiente ›</button>
         </div>
+        <div id="aiBox" hidden>
+          <div class="phead" style="display:flex;align-items:center">Obstáculos detectados
+            <button class="btn ghost" id="aiRefresh" style="margin-left:auto;padding:6px 12px;font-size:12px">Actualizar</button></div>
+          <p class="hint" style="opacity:.65;font-size:11.5px;margin:0 0 8px">Fotos de los obstáculos que ha visto la IA del robot (calcetines, cables, zapatos…): foto, clase, posición y hora.</p>
+          <div id="aiList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px"></div>
+        </div>
       </div>
 
       <div class="tabpane" data-pane="ajustes">
@@ -679,6 +685,11 @@
   // Diccionario. Clave = texto ORIGEN en español (colapsando espacios). Solo se listan los
   // idiomas que difieren del español; lo que falte cae al español.
   var STR={
+  "Obstáculos detectados":{en:"Detected obstacles",pt:"Obstáculos detetados",fr:"Obstacles détectés",pl:"Wykryte przeszkody",de:"Erkannte Hindernisse",it:"Ostacoli rilevati",nl:"Gedetecteerde obstakels",ca:"Obstacles detectats"},
+  "Actualizar":{en:"Refresh",pt:"Atualizar",fr:"Actualiser",pl:"Odśwież",de:"Aktualisieren",it:"Aggiorna",nl:"Vernieuwen",ca:"Actualitza"},
+  "Aún no hay obstáculos registrados.":{en:"No obstacles recorded yet.",pt:"Ainda sem obstáculos registados.",fr:"Aucun obstacle enregistré.",pl:"Brak zarejestrowanych przeszkód.",de:"Noch keine Hindernisse erfasst.",it:"Nessun ostacolo registrato.",nl:"Nog geen obstakels geregistreerd.",ca:"Encara no hi ha obstacles registrats."},
+  "sin foto":{en:"no photo",pt:"sem foto",fr:"pas de photo",pl:"brak zdjęcia",de:"kein Foto",it:"nessuna foto",nl:"geen foto",ca:"sense foto"},
+  "Fotos de los obstáculos que ha visto la IA del robot (calcetines, cables, zapatos…): foto, clase, posición y hora.":{en:"Photos of the obstacles the robot's AI has seen (socks, cables, shoes…): photo, class, position and time.",pt:"Fotos dos obstáculos vistos pela IA do robô (meias, cabos, sapatos…): foto, classe, posição e hora.",fr:"Photos des obstacles vus par l'IA du robot (chaussettes, câbles, chaussures…) : photo, classe, position et heure.",pl:"Zdjęcia przeszkód wykrytych przez AI robota (skarpetki, kable, buty…): zdjęcie, klasa, pozycja i czas.",de:"Fotos der Hindernisse, die die KI des Roboters gesehen hat (Socken, Kabel, Schuhe…): Foto, Klasse, Position und Zeit.",it:"Foto degli ostacoli visti dall'IA del robot (calzini, cavi, scarpe…): foto, classe, posizione e ora.",nl:"Foto's van de obstakels die de AI van de robot zag (sokken, kabels, schoenen…): foto, klasse, positie en tijd.",ca:"Fotos dels obstacles que ha vist la IA del robot (mitjons, cables, sabates…): foto, classe, posició i hora."},
   "Ajustes cambiados en el robot":{en:"Settings changed on the robot",pt:"Definições alteradas no robô",fr:"Réglages modifiés sur le robot",pl:"Zmienione ustawienia robota",de:"Geänderte Einstellungen am Roboter",it:"Impostazioni modificate sul robot",nl:"Gewijzigde instellingen op de robot",ca:"Ajustos canviats al robot"},
   "Al configurarse, Clean Assistant ha cambiado dos ajustes del robot: ha desactivado las actualizaciones automáticas (para que una actualización no rompa el control local) y ha puesto el vaciado de la base después de cada limpieza. Puedes cambiar los dos en Ajustes.":{en:"While setting itself up, Clean Assistant changed two robot settings: it turned off automatic updates (so an update can't break local control) and set the dock to empty after every clean. You can change both in Settings.",pt:"Ao configurar-se, o Clean Assistant alterou duas definições do robô: desativou as atualizações automáticas (para que uma atualização não estrague o controlo local) e pôs o esvaziamento da base depois de cada limpeza. Podes alterar as duas nas Definições.",fr:"En se configurant, Clean Assistant a modifié deux réglages du robot : il a désactivé les mises à jour automatiques (pour qu'une mise à jour ne casse pas le contrôle local) et a réglé le vidage de la base après chaque nettoyage. Vous pouvez modifier les deux dans les Réglages.",pl:"Podczas konfiguracji Clean Assistant zmienił dwa ustawienia robota: wyłączył automatyczne aktualizacje (aby aktualizacja nie zepsuła sterowania lokalnego) i ustawił opróżnianie stacji po każdym sprzątaniu. Oba możesz zmienić w Ustawieniach.",de:"Bei der Einrichtung hat Clean Assistant zwei Einstellungen des Roboters geändert: Automatische Updates sind aus (damit ein Update die lokale Steuerung nicht kaputt macht) und die Station wird nach jeder Reinigung geleert. Beides kannst du in den Einstellungen ändern.",it:"Durante la configurazione, Clean Assistant ha cambiato due impostazioni del robot: ha disattivato gli aggiornamenti automatici (perché un aggiornamento non rompa il controllo locale) e ha impostato lo svuotamento della base dopo ogni pulizia. Puoi cambiarle entrambe nelle Impostazioni.",nl:"Bij het instellen heeft Clean Assistant twee instellingen van de robot gewijzigd: automatische updates staan uit (zodat een update de lokale bediening niet breekt) en het station wordt na elke schoonmaakbeurt geleegd. Je kunt beide wijzigen in Instellingen.",ca:"En configurar-se, Clean Assistant ha canviat dos ajustos del robot: ha desactivat les actualitzacions automàtiques (perquè una actualització no trenqui el control local) i ha posat el buidatge de la base després de cada neteja. Pots canviar-los tots dos a Ajustos."},
   // — cabecera / estado —
@@ -2522,6 +2533,32 @@
       el.appendChild(d);
     });
   }
+  // obstáculos de la IA con foto (solo si el robot los informa)
+  function loadAi(){
+    fetch(BASE+'api/ai-objects').then(function(r){return r.json();}).then(function(d){
+      var box=document.getElementById('aiBox'), el=document.getElementById('aiList'); if(!box||!el)return;
+      box.hidden=!d.supported; el.innerHTML='';
+      if(!d.supported)return;
+      if(!d.objects.length){ el.innerHTML='<p class="hint" style="opacity:.6;grid-column:1/-1">'+t('Aún no hay obstáculos registrados.')+'</p>'; return; }
+      d.objects.forEach(function(o){
+        var c=document.createElement('div'); c.className='card'; c.style.cssText='padding:6px;font-size:12px';
+        var im=o.photo?'<img loading="lazy" src="'+BASE+'api/ai-objects/'+o.id+'.jpg" alt="" style="width:100%;border-radius:8px;display:block">'
+                      :'<div style="aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;opacity:.5">'+t('sin foto')+'</div>';
+        var pos=(o.x!=null&&o.y!=null)?' · ('+(+o.x).toFixed(2)+', '+(+o.y).toFixed(2)+')':'';
+        var sc=(o.score!=null)?' · '+Math.round(o.score*(o.score<=1?100:1))+'%':'';
+        var tm=o.ts?new Date(o.ts*1000).toLocaleString():'';
+        var cls=document.createElement('div'); cls.style.fontWeight='560';
+        cls.textContent=(o['class']||'?')+sc;
+        var sub=document.createElement('div'); sub.className='hint'; sub.style.margin='0';
+        sub.textContent=[o.room||'',tm].filter(Boolean).join(' · ')+pos;
+        c.innerHTML=im; c.appendChild(cls); c.appendChild(sub); el.appendChild(c);
+      });
+    }).catch(function(){});
+  }
+  loadAi();
+  (function(){ var b=document.getElementById('aiRefresh'); if(b) b.addEventListener('click',function(){
+    fetch(BASE+'api/ai-objects/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(function(){ setTimeout(loadAi,2500); }); }); })();
   fetch(BASE+'api/history').then(function(r){return r.json();}).then(function(d){HISTORY=d.history||[];renderHistory();});
   function histGo(dp){ HIST_PAGE+=dp; HIST_PAGING=true; renderHistory(); }
   document.getElementById('histPrev').addEventListener('click',function(){histGo(-1);});
