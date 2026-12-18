@@ -2,7 +2,7 @@
 
 El robot no sube la foto a ninguna nube: la devuelve por el MISMO canal local (9090) que ya
 atiende CA, como un frame WebSocket BINARIO de tipo 5 (PACK_DATA_BITMAP), en respuesta a
-`get_ai_object_img` (ver conga-firmware-re/notes/27-ai-obstacle-photos.md).
+`get_ai_object_img` (ver conga-firmware-re/notes/30-ai-obstacle-photos.md).
 
 ESTADO DE VERIFICACIÓN (honesto): el formato del frame sale de descompilar la app oficial
 (`MessageParser.f`, es.cecotec.s7090 v2.0.23). NO hay una captura real todavía. Todo lo marcado
