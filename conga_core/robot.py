@@ -20,6 +20,7 @@ import time
 from . import ws
 from . import commands as cmd
 from . import map as cmap
+from . import aiobjects as ai
 from .config import WS_MAGIC, RobotConfig
 from .state import RobotState, WARN_MESSAGES
 
@@ -65,6 +66,9 @@ class RealRobot:
         self._last_cells = None        # rejilla del último mapa emitido (para detectar cambios)
         self._last_zones = None        # firma de las zonas del último mapa (paredes virtuales)
         self._got_map = False          # ya llegó un mapa real del robot en esta sesión
+        self.ai = ai.AiObjectStore()   # obstáculos de la IA + fotos (get_ai_object_img, frame tipo 5)
+        self._ai_asm = ai.PhotoAssembler()
+        self.ai_autofetch = True       # tras un aviso de obstáculo, pide su foto (máx. 2 intentos)
 
     # ---------------- interfaz común (como MockRobot) ----------------
     def start(self):
@@ -640,6 +644,12 @@ class RealRobot:
         if payload.strip() == b"libuwsc":
             ws.send(tls, b"libuwsc")
             return
+        # Frame binario de tipo 5 (foto de un obstáculo de la IA) en respuesta a get_ai_object_img
+        if payload[:1] == b"\x01":
+            fr = ai.parse_frame(payload)
+            if fr and fr["data_type"] == ai.DT_BITMAP:
+                self._on_photo_frame(fr)
+                return
         # Frame de mapa (binario, no JSON): syn_no_cache con zlib comprimido.
         if b"\x78\x9c" in payload and (b"syn_no_cache" in payload
                                        or b"sweeper-map" in payload):
@@ -680,6 +690,9 @@ class RealRobot:
         try:
             msg = json.loads(payload.decode("utf-8"))
         except Exception:
+            # [SUPUESTO] un JPEG suelto sin cabecera reconocible: se guarda si hay una foto pedida
+            if self.ai.pending_ids and ai.extract_jpeg(payload):
+                self._store_photo(self.ai.pending_ids[0], ai.extract_jpeg(payload))
             return
         service = msg.get("service", "")
         trace = str(msg.get("traceId", ""))
@@ -780,10 +793,49 @@ class RealRobot:
         self._query_startup()
         self._notify()
 
+    # ---------------- obstáculos de la IA (fotos) ----------------
+    def _store_photo(self, oid, jpeg):
+        rec = self.ai.add_photo(oid, jpeg)
+        if rec:
+            self.log(f"  [ai] foto del obstáculo {oid} ({len(jpeg)} B, {rec.get('class', '?')})")
+        else:
+            self.log(f"  [ai] foto del obstáculo {oid} descartada (no es un JPEG válido)")
+
+    def _on_photo_frame(self, fr: dict):
+        done = self._ai_asm.add(fr)
+        if not done:
+            return
+        pid, jpeg = done
+        # [SUPUESTO] packId == id del objeto; si no coincide con ninguno conocido y solo hay una
+        # foto pedida, se atribuye a esa
+        if pid not in self.ai.pending_ids and self.ai.get(pid) is None and len(self.ai.pending_ids) == 1:
+            pid = self.ai.pending_ids[0]
+        self._store_photo(pid, jpeg)
+
+    def request_ai_photo(self, oid: int) -> dict:
+        """Pide la foto de un obstáculo (get_ai_object_img). Llega como frame binario tipo 5."""
+        if oid not in self.ai.pending_ids:
+            self.ai.pending_ids.append(oid)
+            del self.ai.pending_ids[:-8]
+        return self.command(cmd.get_ai_object_img(oid))
+
+    def _ai_objects_seen(self, objs: list):
+        for o in objs:
+            self.ai.upsert(o["id"], type=o["type"], room=o["room"], x=o["x"], y=o["y"],
+                           score=o["score"], map_id=self.state.map_head_id or None)
+        if self.ai_autofetch:
+            for oid in self.ai.need_photo():
+                self.request_ai_photo(oid)
+
     def _parse_ack(self, data: dict):
         """Respuestas de get_* que traen datos de estado."""
-        ctrl = data.get("control")
+        ctrl = data.get("control") or data.get("controller")
         changed = False
+        if ctrl in ("push_ai_thing", "get_mark_ai_thing"):
+            objs = ai.parse_object_list(data)
+            self.log(f"  [ai] {ctrl}: {len(objs)} obstáculo(s)")
+            self._ai_objects_seen(objs)
+            return
         if ctrl == "get_quiet":
             q = (data.get("quiet_list") or [{}])[0]
             if q:
