@@ -23,6 +23,7 @@ Pulsa un botón para importarlo en tu Home Assistant y crea una automatización 
 | **Limpiar cuando salgáis todos** | Arranca el robot cuando no queda nadie en casa (tras una espera, dentro de una franja horaria y los días que elijas, como mucho una vez al día). Puede limpiar toda la casa, una habitación o un plan guardado, y lo manda a la base cuando alguien vuelve. | [![Importar](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fclean_when_away.yaml) |
 | **Avisar cuando el robot necesita ayuda** | Una notificación en el móvil cuando el robot da un aviso (atascado, depósito lleno, falta la mopa, poca agua…) o entra en error. El texto es el de Clean Assistant, en tu idioma. Acciones extra opcionales (p. ej. anunciarlo en un altavoz). | [![Importar](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fnotify_attention.yaml) |
 | **Recordatorio de consumibles** | Recuerda cambiar cepillos, filtro o mopa por debajo de un umbral (10 % por defecto) y, si quieres, limpiar los sensores cada 35 h. Se repite una vez al día hasta que lo restableces. | [![Importar](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fconsumables_reminder.yaml) |
+| **Avisar de secuencias de limpieza** | Una notificación cuando un horario de varios pasos (o con zonas, que ejecuta Clean Assistant) termina, falla, se cancela o se pierde; opcionalmente al empezar. Incluye plan, paso y error. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fnotify_sequence.yaml) |
 
 Para limpiar **varias habitaciones** desde una automatización, crea un horario con ellas en Clean
 Assistant: cada uno tiene un botón **«Ejecutar …»** en Home Assistant que puedes elegir en el
@@ -30,6 +31,21 @@ blueprint.
 
 Los blueprints están en inglés (es lo que pide Home Assistant para compartirlos); los avisos que
 envían salen en el idioma de tus entidades.
+
+### Secuencias de limpieza (horarios de varios pasos)
+
+Un horario con varios pasos (p. ej. aspirar y luego fregar) o con zonas lo ejecuta el propio
+Clean Assistant, no el robot. Home Assistant recibe:
+
+| Entidad | Qué hace |
+|---|---|
+| **Secuencia** (sensor) | `idle`, `running`, `done`, `failed`, `aborted` o `missed`. Atributos: `plan`, `step`, `steps`, `step_label`, `phase`, `started`, `last_error`. |
+| **Secuencia necesita atención** (sensor binario) | Activo si la última secuencia falló o se perdió, hasta que empiece otra. |
+| **Cancelar secuencia** / **Saltar paso** (botones) | Cancelar detiene el resto; saltar manda el robot a la base y sigue con el siguiente paso. Se ignoran si no hay nada en curso. |
+| **Ejecutar …** (botón del horario) | En estos horarios lanza la secuencia entera (no solo la primera habitación). |
+
+El cambio de estado del sensor de secuencia es lo que dispara el blueprint de arriba (y tu propia
+automatización de ntfy).
 
 ---
 

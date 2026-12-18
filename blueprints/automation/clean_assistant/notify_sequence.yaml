@@ -1,0 +1,88 @@
+blueprint:
+  name: Clean Assistant — notify on cleaning sequences
+  description: >
+    Sends a notification to your phone when a multi-step cleaning sequence (a Clean Assistant
+    schedule with several steps or zones, run by Clean Assistant itself) finishes, fails, is
+    cancelled or is missed. Optionally also when it starts. The message includes the plan name,
+    the step it stopped at and the error text.
+  domain: automation
+  source_url: https://github.com/miguelsg29/clean-assistant/blob/main/blueprints/automation/clean_assistant/notify_sequence.yaml
+  input:
+    sequence:
+      name: Sequence sensor
+      description: The "Sequence" sensor of your robot (sensor.*_sequence).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              integration: mqtt
+    notify_device:
+      name: Phone
+      description: Device with the Home Assistant app that gets the notification.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    notify_started:
+      name: Notify when a sequence starts
+      default: false
+      selector:
+        boolean: {}
+    notify_done:
+      name: Notify when a sequence finishes OK
+      default: true
+      selector:
+        boolean: {}
+    extra_actions:
+      name: Extra actions (optional)
+      description: >
+        Anything else to run, e.g. an ntfy call or announcing it on a speaker. The text is in
+        the `message` variable.
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+max: 5
+
+variables:
+  sequence: !input sequence
+  notify_started: !input notify_started
+  notify_done: !input notify_done
+  new_state: "{{ trigger.to_state.state }}"
+  plan: "{{ state_attr(sequence, 'plan') or 'Sequence' }}"
+  step: "{{ state_attr(sequence, 'step') }}"
+  steps: "{{ state_attr(sequence, 'steps') }}"
+  step_label: "{{ state_attr(sequence, 'step_label') or '' }}"
+  error: "{{ state_attr(sequence, 'last_error') or '' }}"
+  where: >-
+    {% if step and steps %} (step {{ step }}/{{ steps }}{{ ': ' ~ step_label if step_label else '' }}){% endif %}
+  message: >-
+    {% if new_state == 'running' %}{{ plan }}: started
+    {% elif new_state == 'done' %}{{ plan }}: finished
+    {% elif new_state == 'failed' %}{{ plan }}: failed{{ where }}{{ ' - ' ~ error if error else '' }}
+    {% elif new_state == 'aborted' %}{{ plan }}: cancelled{{ where }}
+    {% elif new_state == 'missed' %}{{ plan }}: missed, not started in time{{ ' - ' ~ error if error else '' }}
+    {% endif %}
+
+triggers:
+  - trigger: state
+    entity_id: !input sequence
+    to: [running, done, failed, aborted, missed]
+
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state not in ('unknown', 'unavailable')
+         and (new_state in ('failed', 'aborted', 'missed')
+              or (new_state == 'running' and notify_started)
+              or (new_state == 'done' and notify_done)) }}
+
+actions:
+  - device_id: !input notify_device
+    domain: mobile_app
+    type: notify
+    title: "Clean Assistant"
+    message: "{{ message }}"
+  - choose: []
+    default: !input extra_actions
