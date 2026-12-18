@@ -707,6 +707,31 @@ def _resend_zones_and_prefs():
         print(f"[resend_before_clean] fallo al reenviar zonas/ajustes: {e}")
 
 
+def _mqtt_zone_list():
+    if LOCAL_API:
+        return []
+    return [{"id": z["id"], "name": z["name"], "kind": z["kind"]}
+            for z in zones.for_map(_active_map()) if zones.group_of(z["kind"]) == "cleaning"]
+
+
+def _mqtt_zone_start(zid):
+    # hilo MQTT -> bucle de FastAPI (guardado en lifespan); bloquea hasta que arranca o falla
+    loop = _main_loop.get("loop")
+    if loop is None:
+        return {"ok": False, "error": "bucle no listo"}
+    try:
+        res = asyncio.run_coroutine_threadsafe(_clean_zones([zid]), loop).result(timeout=40)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    if res.get("ok"):
+        _clean_trigger["ts"] = time.time()
+        _clean_trigger["rooms"] = []
+    return res
+
+
+_main_loop: dict = {}
+mqtt.zone_buttons.zones_provider = _mqtt_zone_list
+mqtt.zone_buttons.starter = _mqtt_zone_start
 mqtt.pre_clean_resend = _resend_zones_and_prefs        # reenvío opcional de zonas/ajustes (resend_before_clean)
 
 
@@ -818,6 +843,7 @@ def _zones_payload():
 
 
 async def broadcast_zones():
+    mqtt.zone_buttons.publish()   # botones de HA al día (alta/baja/rename de zonas)
     msg = json.dumps({"type": "zones", "zones": _zones_payload()})
     for ws in list(clients):
         try:
@@ -1016,6 +1042,7 @@ def _mac_for_ip(ip: str):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
+    _main_loop["loop"] = loop
 
     # push inmediato: cuando el robot cambia, retransmitimos a la web Y a Home Assistant.
     def on_update():
