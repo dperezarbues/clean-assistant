@@ -137,6 +137,14 @@ class MqttBridge:
         self.map_image_live_s = self.MAP_IMAGE_LIVE_S  # preferencia (prefs.json): intervalo
                                                          # mínimo entre imágenes en vivo, 5-30 s
         self.view_provider = None       # callback -> {"rot", "flip"} (la vista de la interfaz)
+        # recorrido + zona limpiada en vivo (conga/<node>/live), OFF por defecto (prefs.json)
+        self.live_trail_mqtt = False
+        self._live_lock = threading.Lock()
+        self._live_prev = None          # último estado visto (detecta el inicio/fin de un run)
+        self._live_run = None           # id del run actual (epoch s del paso docked/idle -> limpiando)
+        self._live_base = set()         # celdas ya limpiadas al empezar el run (se restan)
+        self._live_ts = 0.0             # último publish en vivo
+        self._live_final = True         # el run actual ya tuvo su publish final
         self._img_sig = None            # firma de la última imagen BASE publicada
         self._img_live_ts = 0.0         # última imagen EN VIVO publicada
         self._img_was_live = False      # la última publicada llevaba robot/recorrido
@@ -291,6 +299,10 @@ class MqttBridge:
         cfg.setdefault("device", {"identifiers": [self.uid]})
         self._pub(f"{self.disc}/{comp}/{obj}/config", json.dumps(cfg))
 
+    def _disc_off(self, comp, obj):
+        """Retira una entidad opcional (config vacía retenida)."""
+        self._pub(f"{self.disc}/{comp}/{obj}/config", "")
+
     # ---------------- autodiscovery ----------------
     def publish_discovery(self):
         if not self.client:
@@ -391,6 +403,16 @@ class MqttBridge:
             "image_topic": f"conga/{node}/map_image", "content_type": "image/png",
             "json_attributes_topic": f"conga/{node}/map_image/attr", "icon": "mdi:map"})
         self.publish_map_image(force=True)
+        # recorrido + zona limpiada del run actual (opcional, pref live_trail_mqtt): ver publish_live
+        if self.live_trail_mqtt:
+            self._disc("sensor", f"{uid}_live", {
+                "name": f"Conga {t(lang, 'Recorrido')}", "unique_id": f"{uid}_live",
+                "state_topic": f"conga/{node}/live",
+                "value_template": "{{ value_json.run }}",
+                "json_attributes_topic": f"conga/{node}/live", "icon": "mdi:vector-polyline"})
+            self.publish_live(force=True)
+        else:
+            self._disc_off("sensor", f"{uid}_live")
         # aviso de falta de agua (faultCode 525) como binary_sensor
         self._disc("binary_sensor", f"{uid}_low_water", {
             "name": f"Conga {t(lang, 'Falta agua')}", "unique_id": f"{uid}_low_water",
@@ -563,6 +585,7 @@ class MqttBridge:
         objs = [("sensor", f"{uid}_bat"), ("sensor", f"{uid}_area"),
                 ("sensor", f"{uid}_time"), ("sensor", f"{uid}_pose"),
                 ("sensor", f"{uid}_room_now"), ("sensor", f"{uid}_map"), ("image", f"{uid}_map_image"),
+                ("sensor", f"{uid}_live"),
                 ("sensor", f"{uid}_bh_cycles"), ("sensor", f"{uid}_bh_health"),
                 ("sensor", f"{uid}_bh_drain"), ("sensor", f"{uid}_bh_charge"),
                 ("sensor", f"{uid}_sensor_hours"), ("binary_sensor", f"{uid}_sensor_due"),
@@ -735,6 +758,72 @@ class MqttBridge:
         }
         self._pub(f"conga/{self.node}/map", json.dumps(payload))
 
+    LIVE_MIN_S = 5          # intervalo mínimo entre publicaciones de conga/<node>/live
+    LIVE_ACTIVE = ("cleaning", "mapping", "paused", "returning")
+
+    def set_live_trail(self, on: bool):
+        """Activa/desactiva conga/<node>/live (pref live_trail_mqtt). Al apagar retira la entidad
+        y vacía el topic retenido; al encender la da de alta y publica el estado actual."""
+        self.live_trail_mqtt = bool(on)
+        if not self.client:
+            return
+        if not on:
+            self._disc_off("sensor", f"{self._current_uid()}_live")
+            self._pub(f"conga/{self.node}/live", b"")
+            self._live_prev = None
+            return
+        self.publish_discovery()
+
+    def publish_live(self, force=False):
+        """Recorrido + zona limpiada del run actual en conga/<node>/live (retenido, JSON compacto
+        <= 16 KB, ver backend/live_trail.py). Solo con live_trail_mqtt; solo mientras limpia/
+        mapea/pausa/vuelve, más un publish final al terminar. Máx. 1 cada LIVE_MIN_S s. Un `run`
+        nuevo (docked/idle -> limpiando, el mismo instante en que el robot reinicia la traza)
+        publica de inmediato un payload vacío. Se llama desde publish_state y broadcast_map/pose."""
+        if not self.client or not self.live_trail_mqtt:
+            return
+        from backend import live_trail as lt
+        with self._live_lock:
+            st = getattr(self.robot.state, "state", None)
+            prev, self._live_prev = self._live_prev, st
+            active = st in self.LIVE_ACTIVE
+            now = time.time()
+            m = getattr(self.robot, "map", None)
+            if m is not None and m.get("sample"):
+                m = None
+            started = st in ("cleaning", "mapping") and prev in ("docked", "idle")
+            new_run = active and (self._live_run is None or started)
+            if new_run:
+                self._live_run = int(now)
+                # lo ya limpiado de runs anteriores (el firmware puede no borrar sus marcas); si
+                # nos unimos a un run en curso (arranque de CA / pref activada) no se conoce: vacío
+                self._live_base = lt.cleaned_cells(m) if started else set()
+                self._live_final = False
+                force = True
+                trail = []                              # robot.py acaba de reiniciar la traza
+            else:
+                trail = list(getattr(self.robot, "trail", None) or [])
+            if not new_run:
+                if self._live_run is None:
+                    return
+                if not active:
+                    if self._live_final:
+                        return
+                    self._live_final = True             # un solo publish al terminar
+                    force = True
+                else:
+                    self._live_final = False
+                    if not force and now - self._live_ts < self.LIVE_MIN_S:
+                        return
+            self._live_ts = now
+            try:
+                mid = self._map_head_id()
+            except Exception:
+                mid = None
+            payload = lt.build_payload(run=self._live_run, state=st, t=int(now), map_id=mid,
+                                       m=m, trail_m=trail, base=self._live_base)
+        self._pub(f"conga/{self.node}/live", payload)
+
     def publish_battery(self):
         """Publica el resumen de salud de batería (solo si cambió)."""
         if not self.client or not self.battery_provider:
@@ -876,6 +965,7 @@ class MqttBridge:
             low_water = False
         payload["low_water"] = "ON" if low_water else "OFF"
         self._pub(self.t_state, json.dumps(payload))
+        self.publish_live()           # inicio/fin de un run (no-op si live_trail_mqtt está apagado)
         # traducido (ver el comentario equivalente en publish_discovery más arriba)
         self._pub(f"conga/{self.node}/warning", t(self._lang(), s.warning or ""))
         if s.area is not None:
