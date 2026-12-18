@@ -22,6 +22,7 @@ from . import commands as cmd
 from . import map as cmap
 from .config import WS_MAGIC, RobotConfig, load_identity, real_mac, real_sn, save_identity
 from .state import RobotState, WARN_MESSAGES
+from .framecap import FrameCapture
 
 
 def _now_ms() -> str:
@@ -56,6 +57,8 @@ class RealRobot:
         # a local): la auto-provisión es solo para el primer arranque sin configurar.
         self._provisioned = cfg.configured
         self.log = logger
+        self.framecap = FrameCapture(os.environ.get("CA_FRAME_CAPTURE", "").strip().lower()
+                                     in ("1", "true", "yes", "on"), log=logger)
         self.link = getattr(cfg, "link_mode", "local")   # "local" | "cloud" (pasarela a la nube)
         self._sock = None
         self._cloud = None
@@ -725,6 +728,11 @@ class RealRobot:
         # solo la conexión en uso cambia el estado; las demás (otro robot que aún no ha hecho login,
         # una conexión vieja) solo pueden hacer login o mantenerse vivas
         in_use = self._sock is tls
+        if in_use and self.framecap.enabled:                 # captura pasiva (opción A, notes/27); solo observa
+            try:
+                self.framecap.observe(payload)
+            except Exception:
+                pass
         # Frame de mapa (binario, no JSON): syn_no_cache con zlib comprimido.
         if b"\x78\x9c" in payload and (b"syn_no_cache" in payload
                                        or b"sweeper-map" in payload):
