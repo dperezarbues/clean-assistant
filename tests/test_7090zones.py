@@ -109,4 +109,15 @@ A.robot = fr = FakeRobot()
 res = asyncio.run(A._clean_zones([3]))       # una prohibida no es de limpieza
 check(not res["ok"] and not fr.sent, res)
 
+# _resend_zones_and_prefs: no reenvía set_area de limpieza fuera de LEGACY (el 7090 lo rechaza fuera de 35)
+# pero sí set_virwall (prohibidas); en LEGACY sigue reenviando ambos
+A._ui_prefs["resend_before_clean"] = True
+for legacy, want in ((False, ["set_virwall"]), (True, ["set_virwall", "set_area"])):
+    A.LEGACY = legacy
+    A.robot = fr = FakeRobot()
+    A._resend_zones_and_prefs()
+    got = [c["control"] for c in fr.sent if c["control"] in ("set_virwall", "set_area")]
+    check(got == want, (legacy, got))
+A.LEGACY = False
+
 print("OK", ok)
