@@ -770,6 +770,7 @@ async def broadcast_map():
     if not robot.map and not getattr(robot, "map_empty", False):
         return
     _remember_rooms()                          # cachea los nombres de habitación de este mapa
+    mqtt.publish_pose()                        # la pose también en los frames con rejilla nueva (si no, calla al limpiar)
     mqtt.publish_map(force=True)               # geometría del mapa por MQTT (cambió el mapa)
     mqtt.publish_map_image()                   # y como imagen (solo si cambió de verdad)
     msg = json.dumps({"type": "map", "map": _view_map()})
