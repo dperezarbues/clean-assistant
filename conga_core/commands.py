@@ -306,6 +306,37 @@ def _weekday(days) -> int:
     return mask
 
 
+_DAY_KEYS = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"]   # datetime.weekday(): lun=0
+
+
+def day_key(d) -> str:
+    """Clave de día de CA ('lun'..'dom') de una fecha."""
+    return _DAY_KEYS[d.weekday()]
+
+
+def next_occurrence(hhmm: str, now=None, min_lead_s: int = 120) -> datetime.date:
+    """Próxima fecha en que ocurre HH:MM (hora local): hoy si faltan al menos `min_lead_s` segundos,
+    si no mañana. El robot solo conoce días de la semana, así que un «una vez» cae como mucho en 7 días."""
+    now = now or datetime.datetime.now()
+    mins = _daytime(hhmm)
+    at = now.replace(hour=mins // 60, minute=mins % 60, second=0, microsecond=0)
+    return (now.date() if (at - now).total_seconds() >= min_lead_s
+            else now.date() + datetime.timedelta(days=1))
+
+
+def once_weekday(plan) -> int:
+    """Máscara de día (un solo bit) de un plan «una vez»: su único día, o el de su fecha. 0 si no se puede."""
+    m = _weekday(plan.get("days") or [])
+    if m and m & (m - 1) == 0:
+        return m
+    if not m and plan.get("date"):
+        try:
+            return _weekday([day_key(datetime.date.fromisoformat(plan["date"]))])
+        except ValueError:
+            return 0
+    return 0
+
+
 def _order_id(plan) -> int:
     if plan.get("orderid"):
         return int(plan["orderid"])
@@ -322,8 +353,12 @@ ORDER_CLEANMODE = {"CECOTECCRL20S-1001": 3, "CECOTECCRL20S-2001": 3}   # 2001: 3
 ORDER_APP_SHAPE = ("CECOTECCRL20S-1001", "CECOTECCRL20S-2001")
 
 
-def build_order(plan, map_head_id, rooms_meta=None, enable=None, project_type=None):
-    """plan: {id,name,time,days,rooms:[{room,fan,water,mop,twice}]}."""
+def build_order(plan, map_head_id, rooms_meta=None, enable=None, project_type=None, repeat=None):
+    """plan: {id,name,time,days,rooms:[{room,fan,water,mop,twice}], once?, date?}.
+    repeat: 1 semanal, 0 una vez (el robot se desactiva solo tras disparar, solo si hay UN bit de día).
+    None = se deduce de plan["once"]."""
+    if repeat is None:
+        repeat = 0 if plan.get("once") else 1
     rooms_meta = rooms_meta or {}
     mode = ORDER_CLEANMODE.get(project_type, 0)
     room_per = []
@@ -341,8 +376,11 @@ def build_order(plan, map_head_id, rooms_meta=None, enable=None, project_type=No
         })
     en = plan.get("enable", True) if enable is None else enable
     # la hora/días del plan están en LOCAL; el robot los guarda en UTC (como la nube)
-    day_time, weekday = local_to_robot(_daytime(plan.get("time", "0:00")),
-                                       _weekday(plan.get("days", [])))
+    wd_mask = once_weekday(plan) if repeat == 0 else _weekday(plan.get("days", []))
+    if repeat == 0 and not wd_mask:
+        # con varios bits y repeat 0 el robot nunca se auto-desactiva (se comportaría como semanal)
+        raise ValueError("horario «una vez»: hace falta exactamente un día")
+    day_time, weekday = local_to_robot(_daytime(plan.get("time", "0:00")), wd_mask)
     if project_type in ORDER_APP_SHAPE:
         # igual que el setOrder6090 de la app del 3890 (log Cloud+Local de @Here87, 26-oct)
         room_per = [{"room_id": rp["room_id"], "windpower": rp["windpower"], "isDone": False,
@@ -354,12 +392,12 @@ def build_order(plan, map_head_id, rooms_meta=None, enable=None, project_type=No
                      "room_type": rp["room_type"]} for rp in room_per]
         return {"control": "setOrder6090", "order": {
             "arealist": plan.get("arealist") or [], "orderid": _order_id(plan),
-            "enable": 1 if en else 0, "repeat": 1,
+            "enable": 1 if en else 0, "repeat": repeat,
             "weekday": weekday, "mapid": int(map_head_id), "virwallList": plan.get("virwallList") or [],
             "day_time": day_time, "roomPer": room_per, "order_name": plan.get("name", "Plan")}}
     return {"control": "setOrder6090", "order": {
         "orderid": _order_id(plan), "order_name": plan.get("name", "Plan"),
-        "enable": 1 if en else 0, "repeat": 1,
+        "enable": 1 if en else 0, "repeat": repeat,
         "weekday": weekday,
         "day_time": day_time,
         "mapid": int(map_head_id), "mapName": "Interior",
