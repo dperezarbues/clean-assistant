@@ -23,9 +23,25 @@ Click a button to import it into your Home Assistant, then create an automation 
 | **Clean when everyone leaves** | Starts the robot when nobody is home (after a delay, inside a time window and on the days you pick, at most once a day). Can clean the whole house, a room or a saved plan, and sends the robot back to the dock when someone comes home. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fclean_when_away.yaml) |
 | **Notify when the robot needs help** | A notification on your phone when the robot reports a warning (stuck, dustbin full, mop missing, low water…) or goes into error. The text is Clean Assistant's, in your language. Optional extra actions (e.g. announce it on a speaker). | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fnotify_attention.yaml) |
 | **Consumables reminder** | Reminds you to replace brushes, filter or mop below a threshold (10 % by default) and, optionally, to clean the sensors every 35 h. Repeats once a day until you reset it. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fconsumables_reminder.yaml) |
+| **Notify on cleaning sequences** | A notification when a multi-step schedule (several steps or zones, run by Clean Assistant) finishes, fails, is cancelled or is missed; optionally when it starts. Includes plan, step and error. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmiguelsg29%2Fclean-assistant%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclean_assistant%2Fnotify_sequence.yaml) |
 
 To clean **several rooms** from an automation, create a schedule with those rooms in Clean
 Assistant: each one gets a **"Run …"** button in Home Assistant that you can pick in the blueprint.
+
+### Cleaning sequences (multi-step schedules)
+
+A schedule with several steps (e.g. vacuum, then mop) or with zones is run by Clean Assistant
+itself, not by the robot. Home Assistant gets:
+
+| Entity | What it does |
+|---|---|
+| **Sequence** (sensor) | `idle`, `running`, `done`, `failed`, `aborted` or `missed`. Attributes: `plan`, `step`, `steps`, `step_label`, `phase`, `started`, `last_error`. |
+| **Sequence needs attention** (binary sensor) | On when the last sequence failed or was missed, until the next one starts. |
+| **Cancel sequence** / **Skip step** (buttons) | Cancel stops the rest of the run; skip sends the robot home and continues with the next step. Ignored when nothing is running. |
+| **Run …** (the schedule's button) | For these schedules it starts the whole sequence (not just the first room). |
+
+The state change of the sequence sensor is what the blueprint above (and your own ntfy
+automation) triggers on.
 
 ---
 

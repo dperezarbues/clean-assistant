@@ -24,6 +24,7 @@ AVAIL_OFFLINE_GRACE_S = 120.0
 from conga_core import commands as cmd
 from backend.i18n import t, VALID_LANGS
 from backend.mqtt_zones import ZoneButtons
+from backend.mqtt_sequence import SequenceEntities
 
 # Estados válidos del esquema 'state' de la entidad vacuum de HA (schema: state). HA SOLO acepta
 # estos seis; 'mapping' NO es válido (HA lo rechaza con "Received unsupported state"), por eso el
@@ -185,6 +186,7 @@ class MqttBridge:
             "mode": env("DEFAULT_MODE", "Auto"), "base_type": "Base de carga", "turbo_carpet": False,
         }
         self.zone_buttons = ZoneButtons(self)   # botones de zonas de limpieza (backend/mqtt_zones.py)
+        self.sequence = SequenceEntities(self)  # sensor/botones de secuencias (backend/mqtt_sequence.py)
         self.t_state = f"conga/{self.node}/state"
         self.t_cmd = f"conga/{self.node}/command"
         self.t_avail = f"conga/{self.node}/availability"
@@ -595,6 +597,7 @@ class MqttBridge:
                 "icon": "mdi:play-box-multiple"})
 
         self.zone_buttons.publish()
+        self.sequence.publish()
         self.publish_state()
         self.log(f"[MQTT] autodiscovery publicado ({len(self._rooms() or {})} hab., "
                  f"{len(active_plans)} horario(s) del mapa activo)")
@@ -630,6 +633,7 @@ class MqttBridge:
         for comp, obj in objs:
             self._pub(f"{self.disc}/{comp}/{obj}/config", "")
         self.zone_buttons.clear_all(uid)
+        self.sequence.clear_all(uid)
         self.log(f"[MQTT] retirado descubrimiento duplicado ({uid})")
 
     def republish_with_rename(self):
@@ -1051,6 +1055,7 @@ class MqttBridge:
         client.publish(self.t_cmd, "", retain=True)      # limpia comandos retained viejos
         for sub in (self.t_cmd, "homeassistant/status",
                     f"conga/{node}/room_command", f"conga/{node}/plan_run", f"conga/{node}/zone_command",
+                    f"conga/{node}/sequence_command",
                     f"conga/{node}/dust_action",
                     f"conga/{node}/consumable/+/reset", f"conga/{node}/dust_freq/set",
                     f"conga/{node}/sensor_care/reset",
@@ -1139,6 +1144,10 @@ class MqttBridge:
                 self.zone_buttons.handle(payload)
                 return
 
+            if topic == f"conga/{node}/sequence_command":
+                self.sequence.handle(payload)
+                return
+
             if topic == f"conga/{node}/room_command":
                 rid = int(payload)
                 if self.pre_clean_resend:
@@ -1153,6 +1162,8 @@ class MqttBridge:
 
             if topic == f"conga/{node}/plan_run":
                 p = next((x for x in self.schedules.plans if x.get("id") == payload), None)
+                if self.sequence.run_plan(p):      # plan CA / multi-paso -> secuenciador
+                    return
                 rooms = [r for r in (p.get("rooms") or []) if r.get("room") is not None] if p else []
                 if rooms:
                     if self.pre_clean_resend:
