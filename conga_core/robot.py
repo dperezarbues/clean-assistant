@@ -23,6 +23,7 @@ from . import map as cmap
 from .config import WS_MAGIC, RobotConfig
 from .state import RobotState, WARN_MESSAGES
 from .framecap import FrameCapture
+from . import fastpose as fp
 
 
 def _now_ms() -> str:
@@ -59,6 +60,14 @@ class RealRobot:
         self.log = logger
         self.framecap = FrameCapture(os.environ.get("CA_FRAME_CAPTURE", "").strip().lower()
                                      in ("1", "true", "yes", "on"), log=logger)
+        # pose rápida (G3b): frames binarios syn_no_cache a ~1.3 Hz; se activa sola si llegan
+        self.fast_pose = True          # pref `fast_pose`; sin frames rápidos nada cambia
+        self.fast_pose_hz = 1.0        # máx. de pushes de pose por segundo (MQTT/UI)
+        self.fast_trail_step = 0.05    # m mínimos entre puntos de la traza rápida
+        self._fast = fp.FastPose()
+        self._clock = time.monotonic
+        self._fast_pub_t = 0.0         # último push de pose rápida
+        self._fast_n0 = 0              # índice de trail donde empiezan los puntos rápidos
         self.link = getattr(cfg, "link_mode", "local")   # "local" | "cloud" (pasarela a la nube)
         self._sock = None
         self._cloud = None
@@ -563,7 +572,92 @@ class RealRobot:
             except Exception:
                 pass
 
-    def _accumulate_trail(self, m):
+    # ---- pose rápida (G3b) ----
+    def _fast_usable(self) -> bool:
+        return (self.fast_pose and self._fast.active(self._clock())
+                and self.state.state in fp.ACTIVE_STATES)
+
+    def _on_fast_pose(self, d):
+        """Un frame de posición rápida. Con la pref apagada o sin limpiar se ignora (el frame ya
+        no sigue al camino de zlib/JSON)."""
+        if not self.fast_pose or self.state.state not in fp.ACTIVE_STATES:
+            return
+        now = self._clock()
+        before = self._fast.last_id
+        self._fast.push(d, now)
+        if self._fast.last_id is not None and before is not None and d["pose_id"] < before:
+            self._fast_n0 = len(self.trail)
+            self.log("  [fastpose] pose_id retrocede: nueva calibración")
+        if self._fast.off is None:
+            return                                   # sin calibrar: se retiene hasta el siguiente zlib
+        self._fast_apply(d)
+        self._fast_push(now)
+
+    def _fast_apply(self, d):
+        x, y, a = self._fast.to_world(d)
+        pt = [round(x, 2), round(y, 2)]
+        last = self._trail_last
+        if last is None or abs(pt[0] - last[0]) + abs(pt[1] - last[1]) >= self.fast_trail_step:
+            self.trail.append(pt)
+            self._trail_last = pt
+            if len(self.trail) > 1000:
+                keep = self.trail[::2]
+                if keep[-1] is not self.trail[-1]:
+                    keep.append(self.trail[-1])
+                self._fast_n0 //= 2
+                self.trail = keep
+        self._fast_set_pose(x, y, a)
+
+    def _fast_set_pose(self, x, y, a):
+        m = self.map
+        if not m or not m.get("bbox") or not m.get("world"):
+            return
+        w, bb = m["world"], m["bbox"]
+        res = w.get("res") or 0.05
+        p = {"x": round((x - w.get("min_x", -20.0)) / res - bb[0], 1),
+             "y": round((y - w.get("min_y", -20.0)) / res - bb[1], 1), "angle": a}
+        self.pose = p
+        m["robot"] = p
+
+    def _fast_push(self, now):
+        if now - self._fast_pub_t >= 1.0 / max(self.fast_pose_hz, 0.01):
+            self._fast_pub_t = now
+            self._notify_pose()
+
+    def _fast_on_map(self, m) -> bool:
+        """En un frame zlib: calibra con su pose lenta y dice si la pose rápida manda (entonces la
+        lenta ni toca pose ni traza)."""
+        if not self._fast_usable():
+            return False
+        rw = m.get("robot_world")
+        if not rw or rw.get("x") is None:
+            return False
+        ang = (m.get("robot") or {}).get("angle")
+        was = self._fast.off is not None
+        res = self._fast.calibrate(rw["x"], rw["y"], ang, self._clock())
+        if res is None:
+            return was
+        if not was:
+            o = self._fast.off
+            self.log(f"  [fastpose] calibrada (provisional): offset=({o[0]:.2f}, {o[1]:.2f}) m, "
+                     f"dphi={o[2]:.2f} rad; {len(self._fast.buf)} poses retenidas")
+            self._fast_n0 = len(self.trail)
+            for d in list(self._fast.buf):
+                self._fast_apply(d)
+            self._fast.buf.clear()
+        else:
+            ddx, ddy = res
+            for i in range(self._fast_n0, len(self.trail)):
+                self.trail[i] = [round(self.trail[i][0] + ddx, 2), round(self.trail[i][1] + ddy, 2)]
+            if self._trail_last is not None:
+                self._trail_last = list(self.trail[-1]) if self.trail else None
+            o = self._fast.off
+            self.log(f"  [fastpose] recalibrada (quieto): offset=({o[0]:.2f}, {o[1]:.2f}) m, "
+                     f"dphi={o[2]:.2f} rad, residuo {self._fast.residual:.2f} m")
+            self._fast_apply(self._fast.last)
+        return True
+
+    def _accumulate_trail(self, m, add=True):
         """Añade la posición del robot (en metros) a la traza del recorrido, solo mientras limpia
         o mapea. Reinicia al cambiar de mapa. Umbral de ~8 cm para no acumular en parado, y tope de
         1000 puntos (submuestrea) para acotar memoria/tráfico."""
@@ -572,8 +666,9 @@ class RealRobot:
             self._trail_map = mh
             self.trail = []
             self._trail_last = None
+            self._fast_n0 = 0
         rw = (m or {}).get("robot_world")
-        if not rw or rw.get("x") is None or self.state.state not in ("cleaning", "mapping"):
+        if not add or not rw or rw.get("x") is None or self.state.state not in ("cleaning", "mapping"):
             return
         pt = [round(rw["x"], 2), round(rw["y"], 2)]
         last = self._trail_last
@@ -648,6 +743,11 @@ class RealRobot:
                 self.framecap.observe(payload)
             except Exception:
                 pass
+        # Frame de posición rápida (G3b): syn_no_cache sin zlib, 21 B finales `<IIBfff`.
+        d = fp.decode_fast_pose(payload) if b"syn_no_cache" in payload else None
+        if d is not None:
+            self._on_fast_pose(d)
+            return
         # Frame de mapa (binario, no JSON): syn_no_cache con zlib comprimido.
         if b"\x78\x9c" in payload and (b"syn_no_cache" in payload
                                        or b"sweeper-map" in payload):
@@ -656,8 +756,13 @@ class RealRobot:
                 self.map = m
                 self.map_empty = False
                 self._got_map = True
-                self.pose = m.get("robot")
-                self._accumulate_trail(m)
+                self._accumulate_trail(m, add=False)     # solo el reinicio por cambio de mapa
+                fast = self._fast_on_map(m)
+                if not fast:
+                    self.pose = m.get("robot")
+                    self._accumulate_trail(m)
+                elif self.fast_pose and self._fast.off is not None:
+                    self._fast_set_pose(*self._fast.to_world(self._fast.last))   # bbox nuevo
                 cells = m.get("cells_b64")
                 zsig = json.dumps(m.get("stored_zones", []), sort_keys=True)
                 if cells != self._last_cells or zsig != self._last_zones:
@@ -766,6 +871,8 @@ class RealRobot:
             if self.state.state in ("cleaning", "mapping") and prev in ("docked", "idle"):
                 self.trail = []
                 self._trail_last = None
+                self._fast.reset()
+                self._fast_n0 = 0
             # workMode activo no reconocido (sale 'inactivo'): candidato a mapeando/etc.
             if self.state.state == "idle" and wm not in (0, 1, None):
                 self.log(f"  [robot] AVISO: workMode={wm} no reconocido -> 'inactivo'. "
