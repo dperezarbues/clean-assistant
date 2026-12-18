@@ -1,6 +1,6 @@
 """Fotos de obstáculos de la IA: decodificación del frame binario tipo 5, reensamblado, almacén y
 pedido automático. FRAMES SINTÉTICOS según el formato descompilado de la app (no hay captura
-real todavía; ver conga-firmware-re/notes/27-ai-obstacle-photos.md)."""
+real todavía; ver conga-firmware-re/notes/30-ai-obstacle-photos.md)."""
 import json, os, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
