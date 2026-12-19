@@ -59,7 +59,7 @@ check(w["status"] == "candidate" and w["n_runs"] == 1 and abs(w["x"] - 1.0) < 1e
 run_clean([dict(WIRE, x=1.05, y=2.02)], 2000.0)
 j = cl.get("/api/spots").json()
 w = [s for s in j["spots"] if s["kinds"]["wire"]][0]
-check(w["n_runs"] == 2 and w["status"] == "candidate", w)      # 2 x 1.0 con un pelin de caida temporal < 2.0
+check(w["n_runs"] == 2 and w["status"] == "proposed", w)      # 2 x 1.0 con un pelin de caida >= 1.8
 run_clean([dict(WIRE, x=0.98, y=1.97)], 2500.0)
 j = cl.get("/api/spots").json()
 w = [s for s in j["spots"] if s["kinds"]["wire"]][0]

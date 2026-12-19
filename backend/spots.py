@@ -50,7 +50,7 @@ PARAMS = {
     "half_life_days": 14.0,
     "retire_below": 0.4,
     "retire_clean_passes": 3,     # pasadas limpias consecutivas
-    "propose_score": 2.0,
+    "propose_score": 1.8,
     "propose_runs": 2,
     "dismiss_days": 30,
     "max_spots_per_map": 200,
