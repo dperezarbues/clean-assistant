@@ -359,6 +359,8 @@
         <button class="iconbtn" id="rotL" title="Girar 90° a la izquierda" aria-label="Girar izquierda">↺</button>
         <button class="iconbtn" id="rotR" title="Girar 90° a la derecha" aria-label="Girar derecha">↻</button>
         <button class="iconbtn" id="flipB" title="Voltear en espejo" aria-label="Espejo">⇌</button>
+        <button class="iconbtn" id="spotsB" title="Mostrar/ocultar puntos aprendidos" aria-label="Spots" aria-pressed="true">◎</button>
+        <button class="iconbtn" id="spotsL" title="Lista de puntos aprendidos" aria-label="Puntos aprendidos">≣</button>
       </div>
       <div class="zoomctl notuya" id="zoomCtl">
         <button class="iconbtn" id="zoomIn" title="Acercar" aria-label="Acercar">+</button>
@@ -1977,6 +1979,128 @@
       el.appendChild(d);
     });
   }
+  // ---- puntos aprendidos (notes/27): capa "Spots" del mapa + detalle + lista. Solo aprende y muestra. ----
+  var SPOTS={enabled:true,zone_action:false,spots:[],dismissed:0}, SPOT_HITS=[], SPOT_STR={}, spotCv=null;
+  function spT(s,p){ var e=(document.documentElement.getAttribute('lang')==='en'&&SPOT_STR[s]!=null)?SPOT_STR[s]:s;
+    return e.replace(/\{(\w+)\}/g,function(m,k){return p&&p[k]!=null?p[k]:m;}); }
+  if(document.documentElement.getAttribute('lang')==='en') fetch(BASE+'api/spots/i18n?lang=en').then(function(r){return r.json();}).then(function(d){SPOT_STR=d||{};}).catch(function(){});
+  var SPOT_KINDS={wire:'Cable',object:'Objeto',escape:'Escape',stuck:'Atasco',dwell:'Parada'};
+  var SPOT_STATUS={candidate:'Candidato',proposed:'Propuesto',approved:'Aprobado'};
+  var SPOT_ERR={disabled:'Acción desactivada en los ajustes.',not_docked:'El robot debe estar en la base o en reposo.',near_dock:'Demasiado cerca de la base (menos de 0,8 m).',no_dock:'No se conoce la posición de la base.',already:'Este punto ya tiene una zona.',other_map:'El punto es de otro mapa.'};
+  function spotsOn(){ return VIEW.spots!==0 && SPOTS.enabled; }
+  function spotMain(sp){ var k=sp.kinds||{}, best='dwell', bw=-1, order=['stuck','escape','wire','object','dwell'];
+    order.forEach(function(n){ if((k[n]||0)>bw){ bw=k[n]||0; best=n; } }); return best; }
+  function spotColor(kind){ return cssVar(kind==='wire'?'--amber':(kind==='escape'||kind==='stuck')?'--critical':'--faint'); }
+  function spotCanvas(){
+    var cv=document.getElementById('mapCanvas'); if(!cv)return null;
+    if(!spotCv){ spotCv=document.createElement('canvas'); spotCv.id='spotCanvas'; spotCv.className='realmap overlay'; spotCv.setAttribute('aria-hidden','true'); cv.parentNode.appendChild(spotCv); }
+    if(spotCv.width!==cv.width||spotCv.height!==cv.height){ spotCv.width=cv.width; spotCv.height=cv.height; }
+    return spotCv;
+  }
+  function renderSpots(){
+    var o=spotCanvas(); if(!o)return; var ctx=o.getContext('2d'); ctx.clearRect(0,0,o.width,o.height); SPOT_HITS=[];
+    var tb=document.getElementById('spotsB'); if(tb) tb.setAttribute('aria-pressed',VIEW.spots!==0?'true':'false');
+    if(!MAP||MAP.sample||!MAP.world||!MAP.bbox||!spotsOn())return;
+    var cv=document.getElementById('mapCanvas'), pxu=o.width/(cv.offsetWidth||o.width), res=MAP.world.res||0.05, acc=cssVar('--accent');
+    SPOTS.spots.forEach(function(sp){
+      var c=worldToCell(sp.x,sp.y), v=s2v(c[0],c[1]), x=v[0]*SCALE, y=v[1]*SCALE, col=spotColor(spotMain(sp));
+      var r=Math.max(8,5+(sp.score||0)*3)*pxu;
+      ctx.save();
+      ctx.globalAlpha=0.14; ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,0.3/res*SCALE,0,6.2832); ctx.fill();   // extensión del grupo (0,3 m)
+      ctx.globalAlpha=1; ctx.lineWidth=Math.max(1.5,2*pxu);
+      ctx.strokeStyle=(sp.status==='approved')?acc:col; ctx.setLineDash(sp.status==='candidate'?[4*pxu,3*pxu]:[]);
+      ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,Math.max(2,2.2*pxu),0,6.2832); ctx.fill();
+      if(sp.status==='approved'){                                       // tic verde
+        var tx=x+r*0.72, ty=y-r*0.72, q=Math.max(4,4.5*pxu);
+        ctx.fillStyle='#2f9e5b'; ctx.beginPath(); ctx.arc(tx,ty,q*1.35,0,6.2832); ctx.fill();
+        ctx.strokeStyle='#fff'; ctx.lineWidth=Math.max(1.5,1.6*pxu); ctx.lineCap='round'; ctx.lineJoin='round';
+        ctx.beginPath(); ctx.moveTo(tx-q*0.6,ty); ctx.lineTo(tx-q*0.1,ty+q*0.5); ctx.lineTo(tx+q*0.7,ty-q*0.5); ctx.stroke();
+      }
+      ctx.restore();
+      SPOT_HITS.push({id:sp.id,x:x,y:y,r:Math.max(r,12*pxu)});
+    });
+  }
+  fetch(BASE+'api/spots').then(function(r){return r.json();}).then(function(m){applySpots(m);}).catch(function(){});   // carga inicial (el WS repite)
+  var _rrmSpots=renderRealMap;                // la capa se repinta con cada repintado del mapa (sin tocar renderRealMap)
+  renderRealMap=function(){ var r=_rrmSpots.apply(this,arguments); try{renderSpots();}catch(e){} return r; };
+  function applySpots(m){
+    SPOTS={enabled:m.enabled!==false,zone_action:!!m.zone_action,spots:m.spots||[],dismissed:m.dismissed||0};
+    renderSpots(); if(document.getElementById('spotOv')&&document.getElementById('spotOv').getAttribute('data-kind')==='list')openSpotList();
+  }
+  function spPost(path,body){ return fetch(BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();}); }
+  function spEl(tag,cls,text){ var e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e; }
+  function spClose(){ var o=document.getElementById('spotOv'); if(o)o.remove(); }
+  function spOpen(kind,title){
+    spClose();
+    var ov=spEl('div','modal-ov'); ov.id='spotOv'; ov.setAttribute('data-kind',kind);
+    var m=spEl('div','modal'); m.style.maxHeight='86vh'; m.style.overflow='auto'; m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true');
+    m.appendChild(spEl('h3',null,title)); ov.appendChild(m);
+    ov.addEventListener('click',function(e){ if(e.target===ov)spClose(); });
+    document.body.appendChild(ov); return m;
+  }
+  function spDate(ts){ return ts?new Date(ts*1000).toLocaleDateString():'—'; }
+  function spKindsText(sp){ var o=[]; Object.keys(SPOT_KINDS).forEach(function(k){ if((sp.kinds||{})[k])o.push(spT(SPOT_KINDS[k])+' ×'+sp.kinds[k]); }); return o.join(' · '); }
+  function openSpot(id){
+    var sp=SPOTS.spots.filter(function(s){return s.id===id;})[0]; if(!sp)return;
+    var m=spOpen('spot',spT(SPOT_KINDS[spotMain(sp)])+' · '+spT(SPOT_STATUS[sp.status]||sp.status));
+    [spKindsText(sp), spT('Limpiezas con el problema: {n}',{n:sp.n_runs}), spT('Pasadas limpias: {n}',{n:sp.n_clean}),
+     spT('Visto por primera vez: {d}',{d:spDate(sp.first_run)}), spT('Visto por última vez: {d}',{d:spDate(sp.last_seen)}),
+     spT('Puntuación: {s}',{s:(sp.score||0).toFixed(1)})].forEach(function(l){ var p=spEl('p',null,l); p.style.margin='0 0 4px'; m.appendChild(p); });
+    var sizeSel=null, canZone=SPOTS.zone_action&&!(sp.zone_id!=null);
+    if(canZone){
+      var row=spEl('p',null,spT('Tamaño de la zona')+' (m): '); row.style.marginTop='10px';
+      sizeSel=spEl('select','tinput'); [0.4,0.6,1.0].forEach(function(v){ var op=spEl('option',null,String(v)); op.value=v; if(v===0.6)op.selected=true; sizeSel.appendChild(op); });
+      row.appendChild(sizeSel); m.appendChild(row);
+      var h=spEl('p',null,spT('Aprobar solo marca el punto como confirmado: no envía nada al robot ni crea zonas. Una zona prohibida impide también limpiar ahí (debajo de una mesa, por ejemplo): úsala solo para cables fijos. Clean Assistant NO puede comprobar si el cuadrado cae sobre una puerta o un paso (esas celdas están en el mapa interno del robot): no la pongas en pasos.'));
+      h.style.cssText='font-size:12px;opacity:.75;margin-top:8px'; m.appendChild(h);
+    }
+    var acts=spEl('div','macts'); acts.style.flexWrap='wrap';
+    function btn(label,ghost,fn){ var b=spEl('button','btn'+(ghost?' ghost':''),spT(label)); b.addEventListener('click',function(){ b.disabled=true; Promise.resolve(fn()).then(function(){ b.disabled=false; },function(){ b.disabled=false; }); }); acts.appendChild(b); return b; }
+    function act(path,body){ return spPost('api/spots/'+path,body).then(function(res){ if(res.spots){ applySpots(res); spClose(); } return res; }); }
+    btn('Cerrar',true,function(){ spClose(); });
+    btn('Descartar 30 d',true,function(){ return act('dismiss',{id:sp.id,days:30}); });
+    btn('Ignorar siempre',true,function(){ return act('dismiss',{id:sp.id,forever:true}); });
+    if(sp.status!=='approved') btn('Aprobar',false,function(){ return act('approve',{id:sp.id}); });
+    if(canZone) btn('Crear zona prohibida',false,function(){
+      return spPost('api/spots/zone',{id:sp.id,size_m:parseFloat(sizeSel.value)}).then(function(res){
+        if(res.ok){ if(res.zones){ZONES=res.zones;renderZones();} applySpots(res); spClose(); renderRealMap(); uiAlert(spT('Zona prohibida creada')); }
+        else uiAlert(spT('No se pudo crear la zona')+': '+spT(SPOT_ERR[res.error]||String(res.error||''))); });
+    });
+    m.appendChild(acts);
+  }
+  function openSpotList(){
+    var m=spOpen('list',spT('Puntos aprendidos'));
+    function tog(label,checked,fn){ var l=spEl('label',null); l.style.cssText='display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px';
+      var c=document.createElement('input'); c.type='checkbox'; c.checked=checked; c.addEventListener('change',function(){ fn(c.checked); });
+      l.appendChild(c); l.appendChild(spEl('span',null,spT(label))); m.appendChild(l); }
+    tog('Aprendizaje de puntos activado',SPOTS.enabled,function(v){ spPost('api/prefs/spots_enabled',{value:v}); });
+    tog('Permitir crear una zona prohibida desde un punto',SPOTS.zone_action,function(v){ spPost('api/prefs/spots_zone_action',{value:v}); });
+    var list=SPOTS.spots.slice().sort(function(a,b){return (b.score||0)-(a.score||0);});
+    if(!list.length){ var p=spEl('p',null,spT('Aún no hay puntos aprendidos. Aparecen tras varias limpiezas.')); p.style.marginTop='10px'; m.appendChild(p); }
+    list.forEach(function(sp){
+      var r=spEl('div','zrow'); r.style.cursor='pointer'; r.style.marginTop='6px';
+      var dot=spEl('span','zdot'); dot.style.background=spotColor(spotMain(sp)); r.appendChild(dot);
+      var tx=spEl('div','zt'); tx.appendChild(spEl('div','n',spT(SPOT_KINDS[spotMain(sp)])+' · '+spT(SPOT_STATUS[sp.status]||sp.status)));
+      tx.appendChild(spEl('div','k',spKindsText(sp)+' · '+(sp.score||0).toFixed(1))); r.appendChild(tx);
+      r.addEventListener('click',function(){ openSpot(sp.id); }); m.appendChild(r);
+    });
+    if(SPOTS.dismissed){ var d=spEl('p',null,spT('{n} ignorados',{n:SPOTS.dismissed})); d.style.cssText='font-size:12px;opacity:.7;margin-top:8px'; m.appendChild(d); }
+    var acts=spEl('div','macts'); var cb=spEl('button','btn ghost',spT('Cerrar')); cb.addEventListener('click',spClose); acts.appendChild(cb); m.appendChild(acts);
+  }
+  (function(){
+    var tb=document.getElementById('spotsB'), lb=document.getElementById('spotsL');
+    if(tb) tb.addEventListener('click',function(){ VIEW.spots=(VIEW.spots===0)?1:0; renderSpots(); spPost('api/view/set',{spots:VIEW.spots}); });
+    if(lb) lb.addEventListener('click',openSpotList);
+    // toque sobre un marcador: lo captura antes que el gesto del mapa (seleccionar habitación / zoom)
+    document.getElementById('canvasWrap').addEventListener('pointerup',function(e){
+      if(!spotsOn()||!SPOT_HITS.length||drawKind||(typeof roomEdit!=='undefined'&&roomEdit)||editZone||gotoArm||_pinch||_panMoved)return;
+      var cv=document.getElementById('mapCanvas'), r=cv.getBoundingClientRect(), px=(e.clientX-r.left)/r.width*cv.width, py=(e.clientY-r.top)/r.height*cv.height, best=null, bd=1e9;
+      SPOT_HITS.forEach(function(h){ var d=Math.hypot(px-h.x,py-h.y); if(d<=h.r&&d<bd){ best=h; bd=d; } });
+      if(!best)return;
+      e.stopPropagation(); delete _ptrs[e.pointerId]; _pan=null; openSpot(best.id);
+    },true);
+  })();
   // ---- zonas guardadas EN EL ROBOT (del mapa, campo 9; incluye las de la app Cecotec) ----
   function delZone(id){
     fetch(BASE+'api/zones/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})})
@@ -2769,6 +2893,7 @@
       else if(m.type==='pose'){ if(MAP&&!MAP.sample){ MAP.robot=m.pose; if(m.trail)TRAIL=m.trail; setRobotTarget(m.pose,false); } }
       else if(m.type==='view'){ VIEW=m.view||{rot:0,flip:0}; applyViewBtns(); if(MAP&&!MAP.sample)renderRealMap(); }
       else if(m.type==='zones'){ZONES=m.zones||[];renderZones();if(MAP&&!MAP.sample)renderRealMap();}
+      else if(m.type==='spots'){ applySpots(m); }
       else if(m.type==='schedules'){SCHEDULES=m.schedules||[];renderSchedules();}
       else if(m.type==='orders'){ROBOT_ORDERS=m.orders||[];renderRobotOrders();}
       else if(m.type==='history'){HISTORY=m.history||[];renderHistory();}
