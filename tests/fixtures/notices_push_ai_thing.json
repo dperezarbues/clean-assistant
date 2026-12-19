@@ -1,0 +1,2 @@
+{"code": 0, "traceId": "77", "service": "sweeper-transmit/transmit/to_bind",
+ "content": "{\"data\":{\"obj_id\":7,\"type\":1590,\"room_name\":\"dilemma at (1.2,3.4)\",\"controller\":\"push_ai_thing\",\"__did\":123}}"}

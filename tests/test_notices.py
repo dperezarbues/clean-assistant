@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+# Avisos robot->CA (conga_core/notices.py): respuesta get_notice_config y parseo de push_ai_thing.
+import json, os, sys, tempfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+os.environ.pop("CA_ROBOT_NOTICES", None)
+from conga_core import notices as N
+from conga_core import robot as R
+
+ok = 0
+def check(c, msg=""):
+    global ok
+    assert c, msg
+    ok += 1
+
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+def fx(n): return open(os.path.join(FIX, n), encoding="utf-8").read()
+
+# ---- respuesta ----
+r = N.build_notice_config_reply("T1")
+check(r["service"] == N.NOTICE_SERVICE and r["code"] == 0 and r["traceId"] == "T1")
+e = r["result"][0]
+check(len(r["result"]) == 1 and e["noticeName"] == "1_1590" and e["noticeType"] == 1 and e["open"] == 1
+      and all(isinstance(e[k], int) for k in ("noticeId", "noticeType", "open", "createTime")), e)
+
+# ---- parseo ----
+msg = json.loads(fx("notices_push_ai_thing.json"))
+n = N.parse_push_ai_thing(msg, now=5.0)
+check(n == {"obj_id": 7, "type": 1590, "room_name": "dilemma at (1.2,3.4)", "received_at": 5.0}, n)
+check(N.parse_push_ai_thing(json.dumps(msg), now=1.0)["obj_id"] == 7)
+for bad in (None, 5, "x", {}, {"content": 3}, {"content": "{no"}, {"content": json.dumps({"data": 1})},
+            {"content": json.dumps({"data": {"controller": "status"}})}):
+    check(N.parse_push_ai_thing(bad) is None, bad)
+g = N.parse_push_ai_thing({"content": json.dumps({"data": {"controller": "push_ai_thing", "obj_id": "zz", "type": None,
+                                                           "room_name": None}})})
+check(g["obj_id"] is None and g["type"] is None and g["room_name"] == "", g)
+
+# ---- anillo ----
+ring = N.NoticeRing()
+for i in range(250): ring.add({"i": i})
+check(len(ring) == 200 and list(ring)[0]["i"] == 50 and ring.last(3)[-1]["i"] == 249)
+
+# ---- robot ----
+class Cfg:
+    configured = True; cloud_ip = ""; cloud_port = 0; did = 1; sn = "s"; mac = "m"; userid = "u"
+    jwt = "j"; factory_id = "f"; project_type = "p"
+    def __getattr__(self, k): return ""
+sent = []
+R.ws.send = lambda tls, s: sent.append(json.loads(s))
+req = json.dumps({"service": "sweeper-app-user/robot/get_notice_config", "traceId": "42"}).encode()
+push = json.dumps(msg).encode()
+
+rob = R.RealRobot(Cfg(), logger=lambda *a: None)
+check(rob.notices.enabled is False)
+rob._handle_msg(None, req)
+check(sent[-1] == {"code": 0, "traceId": "42", "service": "sweeper-app-user/robot/get_notice_config", "result": True}, sent[-1])
+rob._handle_msg(None, push)
+check(len(rob.notices) == 0 and sent[-1]["result"] is True, "OFF: ignora")
+
+rob.notices.enabled = True
+rob._handle_msg(None, req)
+check(sent[-1]["result"][0]["noticeName"] == "1_1590" and sent[-1]["traceId"] == "42", sent[-1])
+rob._handle_msg(None, push)
+check(len(rob.notices) == 1 and rob.notices.last(1)[0]["type"] == 1590)
+check(sent[-1] == {"code": 0, "traceId": sent[-1]["traceId"], "service": "sweeper-transmit/transmit/to_bind", "result": True})
+rob._handle_msg(None, b'{"service":"sweeper-transmit/transmit/to_bind","content":"{{garbage"}')
+check(len(rob.notices) == 1)
+
+os.environ["CA_ROBOT_NOTICES"] = "1"
+check(R.RealRobot(Cfg(), logger=lambda *a: None).notices.enabled is True)
+print(f"test_notices: {ok} OK")
