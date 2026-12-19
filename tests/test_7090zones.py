@@ -120,4 +120,18 @@ for legacy, want in ((False, ["set_virwall"]), (True, ["set_virwall", "set_area"
     check(got == want, (legacy, got))
 A.LEGACY = False
 
+# ZoneStore.cleaning_zones(twice=...) y missing_cleaning_ids (horarios/secuencias)
+_zp = os.path.join(tempfile.mkdtemp(), "z.json")
+_zs = ZoneStore(_zp)
+_a = _zs.add("clean", [(0, 0), (1, 0), (1, 1)], "A", mapid=7)
+_b = _zs.add("clean2", [(0, 0), (1, 0), (1, 1)], "B", mapid=7)
+_n = _zs.add("nogo", [(0, 0), (1, 0), (1, 1)], "N", mapid=7)
+_o = _zs.add("clean", [(0, 0), (1, 0), (1, 1)], "O", mapid=8)
+ids = [_a["id"], _b["id"]]
+check([z["type"] for z in _zs.cleaning_zones(7, ids)] == [cmd.AREA_ONE, cmd.AREA_TWICE], "tipo por kind")
+check([z["type"] for z in _zs.cleaning_zones(7, ids, twice=True)] == [cmd.AREA_TWICE] * 2, "forzar 2 pasadas")
+check([z["type"] for z in _zs.cleaning_zones(7, ids, twice=False)] == [cmd.AREA_ONE] * 2, "forzar 1 pasada")
+check(_zs.missing_cleaning_ids(7, ids + [_n["id"], _o["id"], 12345]) == [_n["id"], _o["id"], 12345], "inexistentes/otro mapa/prohibida")
+check(_zs.missing_cleaning_ids(7, ids) == [], "todas existen")
+
 print("OK", ok)

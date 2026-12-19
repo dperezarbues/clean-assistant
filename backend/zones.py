@@ -52,7 +52,11 @@ class ZoneStore:
     def add(self, kind: str, points, name: str = "", mapid=None) -> dict:
         if kind not in KINDS:
             raise ValueError(f"tipo de zona desconocido: {kind}")
-        z = {"id": int(time.time() * 1000) % 2_000_000_000,
+        zid = int(time.time() * 1000) % 2_000_000_000
+        used = {int(x["id"]) for x in self.zones}
+        while zid in used:   # dos altas en el mismo milisegundo no pueden compartir id
+            zid += 1
+        z = {"id": zid,
              "kind": kind,
              "name": name or KIND_LABEL[kind],
              "mapid": mapid,
@@ -108,13 +112,25 @@ class ZoneStore:
     def group_of(self, kind: str) -> str:
         return KINDS[kind][0]
 
-    def cleaning_zones(self, map_head_id: int, ids=None) -> list:
-        """Zonas de limpieza del mapa activo (o solo las de `ids`), en el formato de cmd.set_area."""
+    def cleaning_zones(self, map_head_id: int, ids=None, twice=None) -> list:
+        """Zonas de limpieza del mapa activo (o solo las de `ids`), en el formato de cmd.set_area.
+        `twice` sobrescribe el tipo: True = doble pasada (Type 201), False = una (Type 200),
+        None = el que dicta el `kind` de cada zona (paso de una secuencia/horario)."""
         want = {int(i) for i in ids} if ids else None
-        return [{"points": z["points"], "type": KINDS[z["kind"]][1], "name": z["name"], "id": z["id"]}
-                for z in self.zones
-                if KINDS[z["kind"]][0] == "cleaning" and z.get("mapid") in (map_head_id, None)
-                and (want is None or int(z["id"]) in want)]
+        out = []
+        for z in self.zones:
+            if not (KINDS[z["kind"]][0] == "cleaning" and z.get("mapid") in (map_head_id, None)
+                    and (want is None or int(z["id"]) in want)):
+                continue
+            typ = KINDS[z["kind"]][1] if twice is None else (cmd.AREA_TWICE if twice else cmd.AREA_ONE)
+            out.append({"points": z["points"], "type": typ, "name": z["name"], "id": z["id"]})
+        return out
+
+    def missing_cleaning_ids(self, map_head_id: int, ids) -> list:
+        """Ids de `ids` que NO son zonas de limpieza existentes del mapa activo (borradas, de otro
+        mapa o de tipo prohibida/sin fregona). Lo usan los horarios/secuencias antes de lanzar."""
+        have = {int(z["id"]) for z in self.cleaning_zones(map_head_id)}
+        return [int(i) for i in (ids or []) if int(i) not in have]
 
     def build_command(self, group: str, map_head_id: int):
         """Comando (set_virwall o set_area) con las zonas del grupo DEL MAPA ACTIVO
