@@ -266,6 +266,15 @@ PREFS_PATH = _data("prefs.json")
 # Es el selector de "idioma de entidades" de la Zona de peligro (entityLangSel), NO el selector
 # de idioma de la propia interfaz web (langSel, puramente client-side) -- el front llama a
 # /api/prefs/lang cuando el usuario lo cambia ahí.
+UI_TRAIL_MAX = 1000               # puntos de traza que se mandan a la web en cada pose (la traza guardada es mayor)
+
+
+def _ui_trail() -> list:
+    """Traza para la web: submuestreo uniforme de toda la traza guardada (densidad pareja de principio a fin)."""
+    from backend.live_trail import thin
+    return thin(list(getattr(robot, "trail", None) or []), UI_TRAIL_MAX)
+
+
 _ui_prefs = {"map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True,
              "resend_before_clean": False, "lang": "es"}
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
@@ -377,7 +386,7 @@ def _view_map():
     un marcador 'sin mapa'; si aún no ha llegado ninguno, el de ejemplo."""
     if robot.map:
         m = dict(robot.map)
-        m["trail"] = list(getattr(robot, "trail", None) or [])   # recorrido de la limpieza actual
+        m["trail"] = _ui_trail()   # recorrido de la limpieza actual
         return m
     m = cmap.sample_map()
     if getattr(robot, "map_empty", False):
@@ -803,7 +812,7 @@ async def broadcast_pose():
     mqtt.publish_map_image()                   # imagen en vivo si está activada (map_image_interval)
     mqtt.publish_live()
     msg = json.dumps({"type": "pose", "pose": pose,
-                      "trail": list(getattr(robot, "trail", None) or [])})
+                      "trail": _ui_trail()})
     for ws in list(clients):
         try:
             await ws.send_text(msg)
