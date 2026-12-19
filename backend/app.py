@@ -271,7 +271,7 @@ PREFS_PATH = _data("prefs.json")
 # Es el selector de "idioma de entidades" de la Zona de peligro (entityLangSel), NO el selector
 # de idioma de la propia interfaz web (langSel, puramente client-side) -- el front llama a
 # /api/prefs/lang cuando el usuario lo cambia ahí.
-_ui_prefs = {"ai_objects_mqtt": False, "map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True,
+_ui_prefs = {"ai_objects_mqtt": False, "map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True, "robot_notices": False,
              "resend_before_clean": False, "lang": "es"}
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
@@ -320,6 +320,7 @@ def _load_prefs():
     _ui_prefs["live_trail_mqtt"] = bool(p.get("live_trail_mqtt", False))
     _ui_prefs["frame_capture"] = bool(p.get("frame_capture", False))
     _ui_prefs["fast_pose"] = bool(p.get("fast_pose", True))
+    _ui_prefs["robot_notices"] = bool(p.get("robot_notices", False))
     _ui_prefs["resend_before_clean"] = bool(p.get("resend_before_clean", False))
     _ui_prefs["lang"] = p.get("lang") if p.get("lang") in VALID_LANGS else "es"
     cp = p.get("clean_prefs")
@@ -341,6 +342,7 @@ def _save_prefs():
                        "live_trail_mqtt": _ui_prefs["live_trail_mqtt"],
                        "frame_capture": _ui_prefs["frame_capture"],
                        "fast_pose": _ui_prefs["fast_pose"],
+                       "robot_notices": _ui_prefs["robot_notices"],
                        "resend_before_clean": _ui_prefs["resend_before_clean"],
                        "lang": _ui_prefs["lang"],
                        "clean_prefs": {k: mqtt.prefs.get(k) for k in _CLEAN_PREF_KEYS}}, f)
@@ -663,6 +665,8 @@ mqtt.live_trail_mqtt = _ui_prefs["live_trail_mqtt"]   # recorrido/zona limpiada 
 if hasattr(robot, "fast_pose"):
     robot.fast_pose = _ui_prefs["fast_pose"]           # pose rápida del 7090 (G3b); sin frames rápidos no cambia nada
     robot.fast_pose_hz = float(os.environ.get("CA_FAST_POSE_HZ", "1") or 1)
+if getattr(robot, "notices", None) is not None and _ui_prefs["robot_notices"]:
+    robot.notices.enabled = True                       # avisos robot->CA (Track C): OFF por defecto
 if getattr(robot, "framecap", None) is not None and _ui_prefs["frame_capture"]:
     robot.framecap.enabled = True                      # captura pasiva de frames (notes/27): OFF por defecto
 mqtt.view_provider = lambda: view_settings            # la imagen sale con la misma vista que la UI
@@ -1840,6 +1844,29 @@ async def set_fast_pose(payload: dict):
     if not on:
         robot._fast.reset()
     return {"ok": True, "fast_pose": on}
+
+
+@app.post("/api/prefs/robot_notices")
+async def set_robot_notices(payload: dict):
+    """Avisos robot->CA (conga_core/notices.py): contesta get_notice_config con una tabla. OFF por defecto;
+    el robot lo aplica en su siguiente sondeo (~60 s)."""
+    nr = getattr(robot, "notices", None)
+    if nr is None:
+        return {"ok": False, "error": "unsupported"}
+    on = bool(payload.get("value"))
+    _ui_prefs["robot_notices"] = on
+    _save_prefs()
+    nr.enabled = on
+    return {"ok": True, "robot_notices": on}
+
+
+@app.get("/api/debug/notices")
+async def debug_notices(last: int = 50):
+    """Últimos avisos push_ai_thing recibidos (solo lectura)."""
+    nr = getattr(robot, "notices", None)
+    if nr is None:
+        return {"enabled": False, "supported": False}
+    return {"enabled": nr.enabled, "count": len(nr), "notices": nr.last(max(0, min(last, 200)))}
 
 
 @app.get("/api/debug/frames")
