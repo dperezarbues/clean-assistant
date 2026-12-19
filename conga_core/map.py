@@ -99,6 +99,44 @@ def _parse_robot(chunk) -> dict:
     return {"x": v.get(3), "y": v.get(4), "angle": v.get(5)}
 
 
+def _parse_object(chunk) -> dict:
+    """Campo 15 = ObjectDataInfo (objeto IA fusionado): id(1), tipo(2; 1003 cable, 1002 zapato...),
+    nombre(3, "obj_N"), f4 (u32, significado desconocido), x(5) e y(6) float en METROS (mundo),
+    f7 (string, desconocido). Tolerante: campos raros o truncados se ignoran."""
+    o = {"id": None, "type": None, "name": "", "f4": None, "x": None, "y": None, "f7": ""}
+    p = 0
+    try:
+        while p < len(chunk):
+            st, p = _read_varint(chunk, p)
+            sf, sw = st >> 3, st & 7
+            if sw == 0:
+                v, p = _read_varint(chunk, p)
+                if sf == 1:
+                    o["id"] = v
+                elif sf == 2:
+                    o["type"] = v
+                elif sf == 4:
+                    o["f4"] = v
+            elif sw == 5:
+                if p + 4 > len(chunk):
+                    break
+                if sf in (5, 6):
+                    o["x" if sf == 5 else "y"] = round(_f32(chunk, p), 4)
+                p += 4
+            elif sw == 2:
+                sl, p = _read_varint(chunk, p)
+                if sf in (3, 7):
+                    o["name" if sf == 3 else "f7"] = chunk[p:p + sl].decode("utf-8", "replace")
+                p += sl
+            elif sw == 1:
+                p += 8
+            else:
+                break
+    except IndexError:
+        pass
+    return o
+
+
 def _parse_protobuf(pb: bytes) -> dict:
     """Extrae rejilla (4), habitaciones (12), nombre (5), params (3) y pose (7)."""
     pos = 0
@@ -110,6 +148,7 @@ def _parse_protobuf(pb: bytes) -> dict:
     robot = None
     zones = []
     house = None
+    objects = []
     while pos < len(pb):
         try:
             tag, pos = _read_varint(pb, pos)
@@ -165,6 +204,8 @@ def _parse_protobuf(pb: bytes) -> dict:
                 robot = _parse_robot(chunk)
             elif fn == 9:                                 # zona / pared virtual guardada
                 zones.append(_parse_zone(chunk))
+            elif fn == 15:                                # objeto IA fusionado (cable, zapato...)
+                objects.append(_parse_object(chunk))
             elif fn == 17:                                # casa actual + sus mapas
                 house = _parse_house(chunk)
             elif fn == 5 and map_name is None:            # nombre del mapa
@@ -187,7 +228,7 @@ def _parse_protobuf(pb: bytes) -> dict:
             break
     return {"grid": grid, "rooms": rooms, "map_name": map_name,
             "params": params, "pose": pose, "robot": robot, "zones": zones,
-            "house": house}
+            "house": house, "objects": objects}
 
 
 def _parse_house(chunk: bytes) -> dict:
@@ -411,7 +452,18 @@ def build_map(info: dict, W: int = GRID_W, H: int = GRID_H) -> dict:
                                  "type": z.get("type"), "name": z.get("name", ""),
                                  "points": cells,                     # celdas (para dibujar)
                                  "points_m": [list(p) for p in z.get("points", [])]})  # metros (para reeditar)
+    # objetos IA fusionados (campo 15): metros (mundo) + celda recortada, como la traza.
+    # Las ids reinician en 1 en cada limpieza; la lista llega deduplicada (0,2 m) cada ~10 s.
+    objects = []
+    for o in info.get("objects", []) or []:
+        if o.get("x") is None or o.get("y") is None:
+            continue
+        objects.append({"id": o.get("id"), "type": o.get("type"), "name": o.get("name", ""),
+                        "x": o["x"], "y": o["y"], "f4": o.get("f4"), "f7": o.get("f7", ""),
+                        "cell": [round((o["x"] - mnx) / res - minx, 1),
+                                 round((o["y"] - mny) / res - miny, 1)]})
     return {
+        "objects": objects,
         "robot_world": robot_world,
         "name": info["map_name"] or "Interior",
         "grid_size": [W, H],
