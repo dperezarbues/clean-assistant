@@ -157,4 +157,10 @@ with cl.websocket_connect("/ws") as ws:
         if "spots" in got: break
     check("spots" in got and got["spots"]["mapid"] == 111 and "spots" in got["spots"], list(got))
 
+# ---- 7. chip de la capa en view.json + textos EN ----
+check(cl.get("/api/view").json().get("spots") == 1, "ON por defecto")
+cl.post("/api/view/set", json={"spots": 0}); check(cl.get("/api/view").json()["spots"] == 0)
+cl.post("/api/view/set", json={"spots": 1})
+check(cl.get("/api/spots/i18n?lang=en").json()["Aprobar"] == "Approve" and cl.get("/api/spots/i18n").json() == {})
+
 print(f"OK {ok} comprobaciones")
