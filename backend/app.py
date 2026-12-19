@@ -242,12 +242,13 @@ def _load_view() -> dict:
     try:
         with open(VIEW_PATH, encoding="utf-8") as f:
             v = json.load(f)
-        return {"rot": int(v.get("rot", 0)) % 4, "flip": 1 if v.get("flip") else 0}
+        return {"rot": int(v.get("rot", 0)) % 4, "flip": 1 if v.get("flip") else 0,
+                "spots": 0 if v.get("spots") == 0 else 1}      # capa de puntos aprendidos: ON por defecto
     except Exception:
         # por defecto (instalación nueva) con espejo: el mapa del Conga sale invertido
         # respecto a la casa real, así el usuario no tiene que darle al botón cada vez.
         # El de un RobEye (Rowenta) ya sale como la casa.
-        return {"rot": 0, "flip": 0 if ROBEYE else 1}
+        return {"rot": 0, "flip": 0 if ROBEYE else 1, "spots": 1}
 
 
 view_settings = _load_view()
@@ -1779,6 +1780,8 @@ async def set_view(payload: dict):
         view_settings["rot"] = int(payload["rot"]) % 4
     if "flip" in payload:
         view_settings["flip"] = 1 if payload["flip"] else 0
+    if "spots" in payload:
+        view_settings["spots"] = 0 if payload["spots"] in (0, False, "0") else 1
     _save_view()
     await broadcast_view()
     mqtt.publish_map_image()                  # la imagen del mapa sigue la vista de la interfaz
@@ -2097,6 +2100,12 @@ def _spot_arg(payload):
 @app.get("/api/spots")
 def get_spots():
     return _spots_payload()
+
+
+@app.get("/api/spots/i18n")
+def get_spots_i18n(lang: str = "es"):
+    from backend.i18n import spots_strings
+    return spots_strings(lang)
 
 
 @app.post("/api/spots/dismiss")

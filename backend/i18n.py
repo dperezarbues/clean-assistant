@@ -576,3 +576,46 @@ def t(lang: str | None, text: str) -> str:
     if not text or not lang or lang == "es":
         return text
     return STR.get(text, {}).get(lang, text)
+
+
+# --- Puntos aprendidos (notes/27): textos de la capa "Spots" del mapa web. Solo ES -> EN; el resto de
+# idiomas cae al espanol. La web los pide a GET /api/spots/i18n (una sola fuente de verdad).
+SPOTS_STR: dict[str, dict[str, str]] = {
+    "Puntos aprendidos": {"en": "Learned spots"},
+    "Mostrar/ocultar puntos aprendidos": {"en": "Show/hide learned spots"},
+    "Lista de puntos aprendidos": {"en": "Learned spots list"},
+    "Aún no hay puntos aprendidos. Aparecen tras varias limpiezas.": {"en": "No learned spots yet. They appear after several cleans."},
+    "Aprendizaje de puntos activado": {"en": "Spot learning enabled"},
+    "Permitir crear una zona prohibida desde un punto": {"en": "Allow creating a no-go zone from a spot"},
+    "{n} ignorados": {"en": "{n} ignored"},
+    "Cable": {"en": "Wire"}, "Objeto": {"en": "Object"}, "Escape": {"en": "Escape"},
+    "Atasco": {"en": "Stuck"}, "Parada": {"en": "Stall"},
+    "Candidato": {"en": "Candidate"}, "Propuesto": {"en": "Proposed"}, "Aprobado": {"en": "Approved"},
+    "Limpiezas con el problema: {n}": {"en": "Cleans with the problem: {n}"},
+    "Pasadas limpias: {n}": {"en": "Clean passes: {n}"},
+    "Visto por primera vez: {d}": {"en": "First seen: {d}"},
+    "Visto por última vez: {d}": {"en": "Last seen: {d}"},
+    "Puntuación: {s}": {"en": "Score: {s}"},
+    "Aprobar": {"en": "Approve"},
+    "Descartar 30 d": {"en": "Dismiss 30 d"},
+    "Ignorar siempre": {"en": "Ignore forever"},
+    "Cerrar": {"en": "Close"},
+    "Crear zona prohibida": {"en": "Create no-go zone"},
+    "Tamaño de la zona": {"en": "Zone size"},
+    "Aprobar solo marca el punto como confirmado: no envía nada al robot ni crea zonas. Una zona prohibida impide también limpiar ahí (debajo de una mesa, por ejemplo): úsala solo para cables fijos. Clean Assistant NO puede comprobar si el cuadrado cae sobre una puerta o un paso (esas celdas están en el mapa interno del robot): no la pongas en pasos.": {
+        "en": "Approve only marks the spot as confirmed: nothing is sent to the robot and no zone is created. A no-go zone also stops cleaning there (under a table, say): use it for fixed cables only. Clean Assistant CANNOT check whether the square covers a doorway or passage (those cells live in the robot's internal map): do not place one in passages."},
+    "Zona prohibida creada": {"en": "No-go zone created"},
+    "No se pudo crear la zona": {"en": "Could not create the zone"},
+    "El robot debe estar en la base o en reposo.": {"en": "The robot must be docked or idle."},
+    "Demasiado cerca de la base (menos de 0,8 m).": {"en": "Too close to the dock (under 0.8 m)."},
+    "Acción desactivada en los ajustes.": {"en": "Action disabled in settings."},
+    "No se conoce la posición de la base.": {"en": "The dock position is unknown."},
+    "Este punto ya tiene una zona.": {"en": "This spot already has a zone."},
+    "El punto es de otro mapa.": {"en": "This spot belongs to another map."},
+}
+
+def spots_strings(lang: str | None) -> dict[str, str]:
+    """{texto en espanol: traduccion} para `lang` (vacio si es espanol o no hay traduccion)."""
+    if not lang or lang == "es":
+        return {}
+    return {k: v[lang] for k, v in SPOTS_STR.items() if lang in v}
