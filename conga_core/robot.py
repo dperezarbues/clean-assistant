@@ -24,6 +24,7 @@ from . import aiobjects as ai
 from .config import WS_MAGIC, RobotConfig
 from .state import RobotState, WARN_MESSAGES
 from .framecap import FrameCapture
+from . import notices as nt
 from . import fastpose as fp
 
 
@@ -61,6 +62,8 @@ class RealRobot:
         self.log = logger
         self.framecap = FrameCapture(os.environ.get("CA_FRAME_CAPTURE", "").strip().lower()
                                      in ("1", "true", "yes", "on"), log=logger)
+        self.notices = nt.NoticeRing()  # avisos robot->CA (Track C); pref robot_notices, OFF por defecto
+        self.notices.enabled = os.environ.get("CA_ROBOT_NOTICES", "").strip().lower() in ("1", "true", "yes", "on")
         # pose rápida (G3b): frames binarios syn_no_cache a ~1.3 Hz; se activa sola si llegan
         self.fast_pose = True          # pref `fast_pose`; sin frames rápidos nada cambia
         self.fast_pose_hz = 1.0        # máx. de pushes de pose por segundo (MQTT/UI)
@@ -858,12 +861,20 @@ class RealRobot:
                 data = json.loads(msg.get("content", "{}")).get("data", {})
                 if data.get("control") == "status":   # el 6090 manda aquí su estado cada ~5 s, no por report_data
                     self._apply_report(data)
+                elif self.notices.enabled and data.get("controller") == "push_ai_thing":
+                    n = nt.parse_push_ai_thing(msg)
+                    if n:
+                        self.notices.add(n)
                 else:
                     self._parse_ack(data)
             except Exception:
                 pass
             ws.send(tls, json.dumps({"code": 0, "traceId": trace,
                     "service": "sweeper-transmit/transmit/to_bind", "result": True}))
+            return
+
+        if self.notices.enabled and service.split("?")[0].endswith("robot/get_notice_config"):
+            ws.send(tls, json.dumps(nt.build_notice_config_reply(trace, service=service.split("?")[0])))
             return
 
         # cualquier otro servicio: acuse genérico
