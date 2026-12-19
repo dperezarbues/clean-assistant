@@ -32,7 +32,7 @@ check(sp["status"] == "candidate" and abs(sp["score"] - 1.0) < 1e-6)
 s.add_run(1, "r2", {"objects": [wire(4.5, 5.1)], "trail": FAR}, now=T0 + D)
 sp = s.spots_for_map(1)[0]
 check(len(s.spots_for_map(1)) == 1, "los dos cables se fusionan (<0.3 m)")
-check(sp["status"] == "candidate" and 1.9 <= sp["score"] < 2.0, sp)   # 0.5^(1/14)+1 ~ 1.95: aun no
+check(sp["status"] == "proposed" and 1.9 <= sp["score"] < 2.0, sp)   # 0.5^(1/14)+1 ~ 1.95 >= 1.8: ya se propone
 s.add_run(1, "r3", {"objects": [wire(4.46, 5.12)]}, now=T0 + 2 * D)
 sp = s.spots_for_map(1)[0]
 check(sp["status"] == "proposed" and sp["score"] >= 2.0 and sp["x"] == sp["x"])
