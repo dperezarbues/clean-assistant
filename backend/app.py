@@ -30,6 +30,8 @@ from backend.maps import MapStore
 from backend.history import HistoryStore
 from backend.battery import BatteryHealth
 from backend.sensors import SensorCare
+from backend.spots import SpotStore
+from backend.spot_events import detect_dwell
 from backend.mqtt_bridge import MqttBridge
 from backend.cloud_stub import LocalCloud
 from backend.i18n import VALID_LANGS, t
@@ -148,6 +150,7 @@ house_maps = MapStore(_data("maps.json"))    # mapas de la casa vistos (para lis
 history = HistoryStore(_data("history.json"))   # registro de actividad (historial de limpiezas)
 battery_health = BatteryHealth(_data("battery_health.json"))   # ciclos, consumo, carga y salud
 sensor_care = SensorCare(_data("sensor_care.json"))   # aviso de limpiar sensores cada 35 h de trabajo
+spots = SpotStore(_data("spots.json"))       # puntos aprendidos (notes/27): solo aprende y muestra
 # seguimiento de un mapeo nuevo en curso: al volver a la base tras mapear -> setSaveMap
 _new_map = {"pending": False, "moved": False}
 _last_active_id = [None]   # último mapa activo difundido (para no reenviar en cada frame)
@@ -268,6 +271,7 @@ PREFS_PATH = _data("prefs.json")
 # /api/prefs/lang cuando el usuario lo cambia ahí.
 _ui_prefs = {"map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True,
              "resend_before_clean": False, "lang": "es"}
+_ui_prefs.update(spots_enabled=True, spots_zone_action=False)   # puntos aprendidos (notes/27)
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
 # encima de 30 s (el valor por defecto de siempre) deja de sentirse "en vivo".
@@ -315,6 +319,8 @@ def _load_prefs():
     _ui_prefs["frame_capture"] = bool(p.get("frame_capture", False))
     _ui_prefs["fast_pose"] = bool(p.get("fast_pose", True))
     _ui_prefs["resend_before_clean"] = bool(p.get("resend_before_clean", False))
+    _ui_prefs["spots_enabled"] = bool(p.get("spots_enabled", True))
+    _ui_prefs["spots_zone_action"] = bool(p.get("spots_zone_action", False))
     _ui_prefs["lang"] = p.get("lang") if p.get("lang") in VALID_LANGS else "es"
     cp = p.get("clean_prefs")
     if isinstance(cp, dict):
@@ -335,6 +341,8 @@ def _save_prefs():
                        "frame_capture": _ui_prefs["frame_capture"],
                        "fast_pose": _ui_prefs["fast_pose"],
                        "resend_before_clean": _ui_prefs["resend_before_clean"],
+                       "spots_enabled": _ui_prefs["spots_enabled"],
+                       "spots_zone_action": _ui_prefs["spots_zone_action"],
                        "lang": _ui_prefs["lang"],
                        "clean_prefs": {k: mqtt.prefs.get(k) for k in _CLEAN_PREF_KEYS}}, f)
     except Exception:
@@ -539,6 +547,7 @@ def _track_session():
     if _session[0] is not None:                       # sin actividad: cerrar con debounce
         idle_for = time.time() - _session[0].get("last_active", _session[0]["start"])
         if s.state == "docked" or idle_for > 180:
+            _spots_close(_session[0])                 # puntos aprendidos: evidencia de la limpieza
             entry = _finish_session(_session[0])
             _session[0] = None
             return entry
@@ -937,6 +946,7 @@ async def _loop():
     while True:
         await asyncio.sleep(2)
         robot.tick()
+        await _spots_tick()                       # puntos aprendidos: muestras de la limpieza en curso
         await broadcast()
         mqtt.publish_state()
         if sensor_care.update(robot.state):   # horas de trabajo para el aviso de sensores
@@ -1660,6 +1670,205 @@ async def zone_update(payload: dict):
     return {"ok": True, "zones": _zones_payload()}
 
 
+# ---- puntos aprendidos (notes/27): aprende, muestra y guarda evidencia; NO crea zonas por su cuenta ----
+SPOTS_MAX_SAMPLES = 8000          # (t,x,y) por limpieza (a 2 s ~ 4,5 h); al llegar se diezma a la mitad
+SPOTS_DOCK_CLEAR_M = 0.8          # la zona opcional no se crea a menos de esto de la base
+SPOTS_ZONE_SIZES = (0.4, 0.6, 1.0)
+_spots_dirty = [False]            # hay cambios que difundir (el cierre de sesion corre en el hilo del robot)
+
+
+def _spots_sample():
+    """Acumula en la sesion en curso las muestras (t,x,y) de la pose, los ultimos objetos IA del
+    mapa y los fallos terminales 510/514 con su pose. Memoria acotada."""
+    ss = _session[0]
+    if ss is None or not _ui_prefs.get("spots_enabled", True):
+        return
+    try:
+        now = time.time()
+        m = getattr(robot, "map", None) or {}
+        if "objects" in m:                                # ultimo frame completo del mapa
+            ss["sp_objects"] = [dict(o) for o in (m.get("objects") or [])][:200]
+        tr = getattr(robot, "trail", None) or []
+        if not tr:
+            return
+        x, y = float(tr[-1][0]), float(tr[-1][1])
+        smp = ss.setdefault("sp_samples", [])
+        smp.append((now, x, y, robot.state.state == "cleaning"))
+        if len(smp) > SPOTS_MAX_SAMPLES:
+            del smp[::2]
+        try:
+            code = int(robot.state.fault or 0)
+        except (TypeError, ValueError):
+            code = 0
+        if code in (510, 514) and ss.get("sp_fault_last") != code:
+            ss.setdefault("sp_faults", []).append((x, y, code, now))
+        ss["sp_fault_last"] = code
+    except Exception as e:
+        print(f"[spots] muestra: {e}")
+
+
+def _spots_close(ss):
+    """Cierre de sesion: construye la evidencia de la limpieza y se la da al SpotStore."""
+    try:
+        mid = ss.get("map_id")
+        smp = ss.get("sp_samples") or []
+        if not _ui_prefs.get("spots_enabled", True) or not mid or (len(smp) < 2 and not ss.get("sp_objects")):
+            return
+        ev = {"trail": [(t, x, y) for t, x, y, _c in smp],
+              "objects": ss.get("sp_objects") or [],
+              "dwell": detect_dwell(smp),
+              "faults": ss.get("sp_faults") or [],
+              "dilemmas": []}                             # llegara con el parser de logs (C1c)
+        if spots.add_run(mid, int(ss["start"]), ev):
+            _spots_dirty[0] = True
+    except Exception as e:
+        print(f"[spots] cierre: {e}")
+
+
+async def _spots_tick():
+    _spots_sample()
+    if _spots_dirty[0]:
+        _spots_dirty[0] = False
+        await broadcast_spots()
+
+
+def _spots_view(sp):
+    keep = ("id", "mapid", "x", "y", "kinds", "score", "status", "first_run", "last_run", "last_seen",
+            "dismissed_until", "zone_id", "clean_streak", "clean_since_approval")
+    d = {k: sp.get(k) for k in keep}
+    d["n_runs"] = len(sp.get("runs_hit") or [])
+    d["n_clean"] = len(sp.get("runs_passed_clean") or [])
+    return d
+
+
+def _spots_payload():
+    mid = _active_map()
+    lst = spots.spots_for_map(mid) if mid is not None else []
+    return {"enabled": bool(_ui_prefs.get("spots_enabled", True)),
+            "zone_action": bool(_ui_prefs.get("spots_zone_action", False)),
+            "mapid": mid,
+            "spots": [_spots_view(x) for x in lst if x["status"] != "dismissed"],
+            "dismissed": sum(1 for x in lst if x["status"] == "dismissed")}
+
+
+async def broadcast_spots():
+    msg = json.dumps({"type": "spots", **_spots_payload()})
+    for ws in list(clients):
+        try:
+            await ws.send_text(msg)
+        except Exception:
+            clients.discard(ws)
+
+
+def _spot_arg(payload):
+    sid = payload.get("id")
+    sp = spots.get(sid) if sid is not None else None
+    return sp
+
+
+@app.get("/api/spots")
+def get_spots():
+    return _spots_payload()
+
+
+@app.post("/api/spots/dismiss")
+async def spot_dismiss(payload: dict):
+    sp = _spot_arg(payload)
+    if not sp:
+        return {"ok": False, "error": "not_found"}
+    days = None if payload.get("forever") else float(payload.get("days") or spots.P["dismiss_days"])
+    spots.dismiss(sp["id"], days=days)
+    await broadcast_spots()
+    return {"ok": True, **_spots_payload()}
+
+
+@app.post("/api/spots/approve")
+async def spot_approve(payload: dict):
+    """Aprobar = marcar el punto como confirmado (solo estado). No crea zonas ni envia nada al robot."""
+    sp = _spot_arg(payload)
+    if not sp:
+        return {"ok": False, "error": "not_found"}
+    spots.approve(sp["id"], zone_id=sp.get("zone_id"))
+    await broadcast_spots()
+    return {"ok": True, **_spots_payload()}
+
+
+@app.post("/api/spots/retire")
+async def spot_retire(payload: dict):
+    sp = _spot_arg(payload)
+    if not sp:
+        return {"ok": False, "error": "not_found"}
+    spots.retire(sp["id"])
+    await broadcast_spots()
+    return {"ok": True, **_spots_payload()}
+
+
+def _spots_charger_m():
+    """Posicion de la base en metros (mundo) segun el ultimo mapa, o None."""
+    m = getattr(robot, "map", None) or {}
+    c, w, bb = m.get("charger"), m.get("world"), m.get("bbox")
+    if not c or not w or not bb:
+        return None
+    res = w.get("res") or 0.05
+    return ((c["x"] + bb[0]) * res + w.get("min_x", -20.0), (c["y"] + bb[1]) * res + w.get("min_y", -20.0))
+
+
+@app.post("/api/spots/zone")
+async def spot_zone(payload: dict):
+    """OPCIONAL (pref spots_zone_action, apagada por defecto): crea UNA zona prohibida cuadrada sobre
+    el punto, via ZoneStore + _send_zone_group (nunca un set_virwall suelto: reemplaza todo el grupo).
+    Solo con el robot en base/reposo y a >= 0,8 m de la base. La guarda de los pasillos/puertas NO
+    se puede hacer aqui (las celdas viven en el scheme_data del robot): se avisa en la ayuda de la UI."""
+    if not _ui_prefs.get("spots_zone_action", False):
+        return {"ok": False, "error": "disabled"}
+    sp = _spot_arg(payload)
+    if not sp:
+        return {"ok": False, "error": "not_found"}
+    if sp.get("mapid") != _active_map():
+        return {"ok": False, "error": "other_map"}
+    if getattr(robot.state, "state", None) not in ("docked", "charging", "idle"):
+        return {"ok": False, "error": "not_docked"}
+    try:
+        size = float(payload.get("size_m") or 0.6)
+    except (TypeError, ValueError):
+        size = 0.0
+    if size not in SPOTS_ZONE_SIZES:
+        return {"ok": False, "error": "bad_size"}
+    if sp.get("zone_id") is not None and any(z["id"] == sp["zone_id"] for z in zones.zones):
+        return {"ok": False, "error": "already"}
+    dock = _spots_charger_m()
+    if dock is None:
+        return {"ok": False, "error": "no_dock"}
+    if ((sp["x"] - dock[0]) ** 2 + (sp["y"] - dock[1]) ** 2) ** 0.5 < SPOTS_DOCK_CLEAR_M:
+        return {"ok": False, "error": "near_dock"}
+    h = size / 2
+    kind = max(sp["kinds"], key=lambda k: sp["kinds"][k]) if any(sp["kinds"].values()) else "spot"
+    z = zones.add("nogo", [(sp["x"] - h, sp["y"] - h), (sp["x"] + h, sp["y"] - h),
+                           (sp["x"] + h, sp["y"] + h), (sp["x"] - h, sp["y"] + h)],
+                  f"Spot: {kind} {sp['id']}", mapid=_active_map())
+    _send_zone_group(zones.group_of("nogo"))
+    spots.approve(sp["id"], zone_id=z["id"])
+    await broadcast_zones()
+    await broadcast_spots()
+    return {"ok": True, "zone": z, "zones": _zones_payload(), **_spots_payload()}
+
+
+@app.post("/api/prefs/spots_enabled")
+async def set_spots_enabled(payload: dict):
+    _ui_prefs["spots_enabled"] = bool(payload.get("value"))
+    _save_prefs()
+    await broadcast_spots()
+    return {"ok": True, "spots_enabled": _ui_prefs["spots_enabled"]}
+
+
+@app.post("/api/prefs/spots_zone_action")
+async def set_spots_zone_action(payload: dict):
+    _ui_prefs["spots_zone_action"] = bool(payload.get("value"))
+    _save_prefs()
+    await broadcast_spots()
+    return {"ok": True, "spots_zone_action": _ui_prefs["spots_zone_action"]}
+
+
 # ---- reconciliación: adopta las zonas del robot (mapa, campo 9) que no tengamos ya ----
 def _zone_bbox(points):
     xs = [p[0] for p in points]
@@ -1898,9 +2107,11 @@ async def maps_delete(payload: dict):
     house_maps.remove(mid)
     zones.remove_map(mid)
     schedules.remove_map(mid)
+    spots.remove_map(mid)
 
     await broadcast_maps()
     await broadcast_zones()
+    await broadcast_spots()
     await broadcast_schedules()
     await broadcast_orders()
     return {"ok": True, **_maps_payload()}
@@ -1919,9 +2130,11 @@ async def maps_wipe(payload: dict = None):
         house_maps.remove(mid)
         zones.remove_map(mid)
         schedules.remove_map(mid)
+        spots.remove_map(mid)
     robot.state.map_head_id = None
     robot.state.map_name = None
     robot.orders = []
+    await broadcast_spots()
     if ids:
         print(f"[mapa] borrado total: {len(ids)} mapa(s) del robot y de CA")
     await broadcast_maps()
@@ -2179,7 +2392,8 @@ def config_export():
     aquí (además de en el robot) por si quieres pasarlas a otro robot o el robot las pierde."""
     return {"clean_assistant_export": 1, "version": app.version, "exported_at": int(time.time()),
             "maps": house_maps.maps, "deleted": list(house_maps.deleted),
-            "zones": zones.zones, "schedules": schedules.plans, "view": view_settings}
+            "zones": zones.zones, "schedules": schedules.plans, "view": view_settings,
+            "spots": spots.export_data()}
 
 
 @app.post("/api/config/import")
@@ -2198,6 +2412,8 @@ async def config_import(payload: dict):
     if isinstance(payload.get("schedules"), list):
         schedules.plans = payload["schedules"]
         schedules._save()
+    if isinstance(payload.get("spots"), dict):
+        spots.import_data(payload["spots"])
     if isinstance(payload.get("view"), dict):
         view_settings["rot"] = int(payload["view"].get("rot", 0)) % 4
         view_settings["flip"] = 1 if payload["view"].get("flip") else 0
@@ -2227,6 +2443,7 @@ async def config_import(payload: dict):
     await broadcast_zones()
     await broadcast_schedules()
     await broadcast_view()
+    await broadcast_spots()
     return {"ok": True, "maps": len(house_maps.maps),
             "zones": len(zones.zones), "schedules": len(schedules.plans)}
 
@@ -2285,6 +2502,7 @@ async def websocket(ws: WebSocket):
     if robot.map or getattr(robot, "map_empty", False):
         await ws.send_text(json.dumps({"type": "map", "map": _view_map()}))
     await ws.send_text(json.dumps({"type": "zones", "zones": _zones_payload()}))
+    await ws.send_text(json.dumps({"type": "spots", **_spots_payload()}))
     if schedules.plans:
         await ws.send_text(json.dumps({"type": "schedules", "schedules": schedules.for_map(_active_map())}))
     if getattr(robot, "orders", None):
