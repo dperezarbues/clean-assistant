@@ -137,12 +137,15 @@ r._handle_msg(None, pf(pid=1, x=0.0, y=0.0)); zlib_at(r, OFFX, OFFY)
 for i in range(2, 40):                      # moverse 1 cm por frame: se descartan (< 5 cm)
     clk[0] += 0.1; r._handle_msg(None, pf(pid=i, x=0.01 * (i - 1), y=0.0))
 check(len(r.trail) <= 9, len(r.trail))
-# tope 1000: submuestrea y conserva el último
+# tope (TRAIL_STORE_MAX, aquí 1000 para ir rápido): submuestrea y conserva el último
+import conga_core.robot as _R
+_R.TRAIL_STORE_MAX = 1000
 r, clk, logs, notes = mk()
 r._handle_msg(None, pf(pid=1, x=0.0, y=0.0)); zlib_at(r, OFFX, OFFY)
 for i in range(2, 1500):
     clk[0] += 0.01; r._handle_msg(None, pf(pid=i, x=0.06 * (i - 1) % 90, y=0.06 * ((i - 1) // 1500)))
 check(len(r.trail) <= 1000 and r.trail[-1] == list(r._trail_last), len(r.trail))
+_R.TRAIL_STORE_MAX = 10000
 
 # ---- 6. payload `live` con ~10x puntos ----
 from backend import live_trail as lt

@@ -32,6 +32,9 @@ def _now_ms() -> str:
     return str(int(time.time() * 1000))
 
 
+TRAIL_STORE_MAX = 10000          # puntos guardados de la traza (~500 m a 5 cm); al pasarse, 1 de cada 2
+
+
 class RealRobot:
     def __init__(self, cfg: RobotConfig, logger=print):
         self.cfg = cfg
@@ -691,7 +694,7 @@ class RealRobot:
         if last is None or abs(pt[0] - last[0]) + abs(pt[1] - last[1]) >= self.fast_trail_step * self._trail_k:
             self.trail.append(pt)
             self._trail_last = pt
-            if len(self.trail) > 1000:
+            if len(self.trail) > TRAIL_STORE_MAX:
                 keep = self.trail[::2]
                 if keep[-1] is not self.trail[-1]:
                     keep.append(self.trail[-1])
@@ -769,7 +772,7 @@ class RealRobot:
             return
         self.trail.append(pt)
         self._trail_last = pt
-        if len(self.trail) > 1000:
+        if len(self.trail) > TRAIL_STORE_MAX:
             self.trail = self.trail[::2]        # submuestrea: 1 de cada 2 (conserva el último)
             self._trail_k *= 2
 
