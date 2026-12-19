@@ -8,6 +8,13 @@ import json
 import os
 
 
+def sequence_session(label: str, origin: str) -> dict:
+    """Campos de la sesión de limpieza de un paso lanzado por el secuenciador (horario CA o
+    secuencia): `label` = «nombre · paso i/n». Un horario CA cuenta como «programada»; lo lanzado
+    a mano o desde HA, como «manual». Se funden en la sesión en curso (app._track_session)."""
+    return {"type": "programada" if origin == "schedule" else "manual", "sched": label, "seq": True}
+
+
 class HistoryStore:
     def __init__(self, path: str = "history.json", cap: int = 300):
         self.path = path

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.39.0
+- **Horarios «solo una vez»:** un horario con fecha (dentro de 7 días) que se ejecuta una vez y se
+  desactiva solo. Los de la app oficial con repetición 0 ya no se vuelven a subir como semanales.
+- **Zonas y varios pasos en un horario** (p. ej. aspirar y luego fregar, o una zona y luego una
+  habitación): lo ejecuta Clean Assistant con un secuenciador que espera a que el robot esté en la base,
+  una pausa entre pasos y la batería mínima. Reanuda tras reiniciar (sin relanzar a ciegas), avisa de
+  los fallos y de los horarios perdidos, y registra cada paso en la Actividad («nombre · paso i/n»).
+- **Web:** editor de pasos con preajustes, insignias «1 vez» / «CA», botón Ejecutar, banner con Cancelar y
+  Saltar paso y «Secuencia rápida».
+- **Home Assistant:** sensor `Secuencia`, botones de cancelar y saltar, sensor de atención y blueprint
+  `notify_sequence`; «Parar» y «Volver a la base» abortan la secuencia.
+- Los horarios de habitaciones de siempre no cambian: siguen en el robot, con la misma orden.
+
 ## 0.38.1
 - **Aviso en el primer arranque:** si Clean Assistant cambia ajustes del robot al configurarse
   (actualizaciones automáticas desactivadas y vaciado de la base tras cada limpieza), la web lo avisa una

@@ -26,9 +26,12 @@ from conga_core import map as cmap
 from conga_core.config import load_env, save_identity
 from backend.mock import MockRobot
 from backend.zones import ZoneStore
-from backend.schedules import ScheduleStore, suggested_plans, plan_from_order, run_controls, app_order_name
+from backend.schedules import (ScheduleStore, suggested_plans, plan_from_order, run_controls, app_order_name,
+                               normalize_once, validate as validate_plan_schedule, derive_exec)
+from backend import steps as seq_steps
+from backend.sequencer import Sequencer, FileStore as SeqFileStore
 from backend.maps import MapStore
-from backend.history import HistoryStore
+from backend.history import HistoryStore, sequence_session
 from backend.battery import BatteryHealth
 from backend.sensors import SensorCare
 from backend.mqtt_bridge import MqttBridge
@@ -154,7 +157,8 @@ _new_map = {"pending": False, "moved": False}
 _last_active_id = [None]   # último mapa activo difundido (para no reenviar en cada frame)
 _last_disc_sig = [None]   # habitaciones del último descubrimiento MQTT publicado (ver on_map)
 _session = [None]          # sesión de limpieza en curso (para el historial)
-_clean_trigger = {"ts": 0.0, "rooms": []}   # última orden de limpieza lanzada desde CA
+_clean_trigger = {"ts": 0.0, "rooms": [], "seq": None}   # última orden de limpieza lanzada desde CA
+#                              ("seq" = {label, origin} si la lanzó el secuenciador: horarios CA / secuencias)
 # gen. legacy: horarios que lanza CA a su hora (id del plan -> minuto lanzado; último lanzado)
 _legacy_sched = {"fired": {}, "last": None}
 _last_fault = [None]       # último faultCode registrado en el historial (para no repetir)
@@ -522,6 +526,7 @@ def _track_session():
             if s.state == "returning":                # no iniciar sesión solo por "volviendo"
                 return None
             ts = time.time()
+            seq = _clean_trigger.get("seq") if (ts - _clean_trigger["ts"] < 120) else None
             sched = None if (ts - _clean_trigger["ts"] < 90) else _match_schedule(ts)
             pts, pids = getattr(robot, "planned_rooms", (0.0, [])) or (0.0, [])
             _session[0] = {"start": ts, "rooms": [], "area": 0.0, "time": 0,
@@ -530,6 +535,8 @@ def _track_session():
                            # habitaciones pedidas justo antes (por si el robot no informa cuál
                            # limpia: 3890 Ultra, #30)
                            "planned": list(pids) if ts - pts < 120 else []}
+            if seq:                                   # paso de un horario CA / secuencia: etiqueta "nombre · paso i/n"
+                _session[0].update(sequence_session(seq["label"], seq["origin"]))
         ss = _session[0]
         ss["last_active"] = time.time()
         if s.cleaning_room and int(s.cleaning_room) not in ss["rooms"]:
@@ -570,6 +577,8 @@ def _finish_session(ss):
              "rooms": [names.get(r) or f"Hab {r}" for r in rooms],
              "room_ids": rooms, "area": round(ss["area"] or 0, 2), "duration": dur,
              "map_id": mid, "map_name": map_name}
+    if ss.get("seq"):
+        entry["seq"] = True
     # si un informe de la nube ya había registrado esta limpieza (entrada más pobre, sin
     # habitaciones), lo quitamos: esta entrada local es más completa y la sustituye.
     dupes = [e for e in history.entries if e.get("kind") == "clean"
@@ -728,6 +737,7 @@ def _mqtt_zone_start(zid):
         return {"ok": False, "error": str(e)}
     if res.get("ok"):
         _clean_trigger["ts"] = time.time()
+        _clean_trigger["seq"] = None
         _clean_trigger["rooms"] = []
     return res
 
@@ -736,6 +746,215 @@ _main_loop: dict = {}
 mqtt.zone_buttons.zones_provider = _mqtt_zone_list
 mqtt.zone_buttons.starter = _mqtt_zone_start
 mqtt.pre_clean_resend = _resend_zones_and_prefs        # reenvío opcional de zonas/ajustes (resend_before_clean)
+
+
+# ------- secuenciador de horarios CA / secuencias de varios pasos (notas/32) -------
+def _on_loop(fn, timeout: float = 15):
+    """Ejecuta `fn()` en el bucle de FastAPI (el secuenciador NO es seguro entre hilos). Desde el
+    propio bucle (API, tick) es una llamada directa; desde el hilo MQTT espera el resultado."""
+    loop = _main_loop.get("loop")
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if loop is None or here is loop or not loop.is_running():
+        return fn()
+
+    async def _w():
+        return fn()
+    return asyncio.run_coroutine_threadsafe(_w(), loop).result(timeout)
+
+
+def _spawn(coro):
+    """Lanza una corrutina en el bucle de FastAPI desde cualquier hilo (sin esperar)."""
+    loop = _main_loop.get("loop")
+    if loop is None or not loop.is_running():
+        coro.close()
+        return None
+    try:
+        if asyncio.get_running_loop() is loop:
+            return loop.create_task(coro)
+    except RuntimeError:
+        pass
+    return asyncio.run_coroutine_threadsafe(coro, loop)
+
+
+_zone_task = [None]    # arranque de zonas en curso (_clean_zones tarda ~25 s: no se bloquea el tick)
+_seq_notice = {"run": None, "msg": None}    # último aviso (hold/step_failed...) de la secuencia en curso
+_seq_sig = [None]
+_SEQ_TERMINAL = ("done", "partial", "failed", "aborted", "missed")
+
+
+class _SequenceDriver:
+    """Adaptador entre el secuenciador (módulo puro) y el robot/app."""
+    def state(self):
+        return robot.state
+
+    def send(self, control):
+        return robot.command(control)
+
+    def start_zones(self, ids, twice):
+        """Lanza `_clean_zones` como tarea (el resultado se observa en ticks posteriores: si falla,
+        el secuenciador agota WAIT_START y reintenta/falla). Un único arranque a la vez."""
+        loop = _main_loop.get("loop")
+        if loop is None:
+            return {"ok": False, "error": "bucle no listo"}
+        if _zone_task[0] is not None and not _zone_task[0].done():
+            return {"ok": False, "error": "ya hay un arranque de zonas en curso"}
+
+        async def _go():
+            try:
+                res = await _clean_zones(ids, twice)
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            if not res.get("ok"):
+                print(f"[secuencia] zonas {ids}: no arrancó: {res.get('error')}")
+                _seq_notice.update(run=(sq.run or {}).get("run_id"), msg=f"zonas: {res.get('error')}")
+                _seq_sync()
+            return res
+        _zone_task[0] = loop.create_task(_go())
+        return None
+
+    def resend_restricted(self):
+        if LOCAL_API:
+            return
+        try:
+            if any(zones.group_of(z["kind"]) == "restricted" for z in zones.for_map(_active_map())):
+                _send_zone_group("restricted")
+        except Exception as e:
+            print(f"[secuencia] no se pudieron reenviar las zonas prohibidas: {e}")
+
+    def zones_missing(self, ids):
+        return zones.missing_cleaning_ids(_map_head_id(), ids)
+
+    def on_launch(self, label, step):
+        _clean_trigger["ts"] = time.time()          # limpieza lanzada por el secuenciador, no «manual»
+        _clean_trigger["rooms"] = list((step.get("target") or {}).get("rooms") or [])
+        _clean_trigger["seq"] = {"label": label, "origin": (sq.run or {}).get("origin")}
+
+    def notify(self, event):
+        """Eventos del secuenciador: log, sensor de HA (aviso), horario «una vez» consumido, WS."""
+        name = event.get("event")
+        msg = event.get("message") or ""
+        print(f"[secuencia] {name}: {event.get('name')} · {msg}")
+        if name in ("hold", "step_failed") + _SEQ_TERMINAL and msg:
+            _seq_notice.update(run=(sq.run or {}).get("run_id"), msg=msg)
+        elif name in ("step_started", "step_done", "started"):
+            _seq_notice.update(run=None, msg=None)
+        if name in _SEQ_TERMINAL and event.get("plan_id"):
+            _consume_plan(event)
+        _seq_sync()
+
+
+def _consume_plan(event):
+    """Anota el resultado en el horario; un «una vez» que corre por horario queda consumido (enable
+    false). Si se lanzó a mano («Ejecutar») no se consume: sigue para su hora."""
+    pid = event["plan_id"]
+    cur = next((x for x in schedules.plans if x.get("id") == pid), None)
+    if not cur:
+        return
+    was = cur.get("enable", True)
+    p = schedules.mark_run(pid, event["event"], time.time(), int(event.get("idx", 0)) + 1)
+    if p and p.get("once") and event.get("origin") not in ("schedule", None):
+        p["enable"] = was
+        schedules._save()
+    if p:
+        try:
+            mqtt.reflect_schedule(p)
+        except Exception:
+            pass
+        _spawn(broadcast_schedules())
+
+
+def _seq_snapshot() -> dict:
+    snap = sq.snapshot()
+    if not snap.get("error") and _seq_notice["msg"] and _seq_notice["run"] == (sq.run or {}).get("run_id"):
+        snap["error"] = _seq_notice["msg"]          # hold/step_failed: visible en la web y en el sensor de HA
+    return snap
+
+
+def _seq_sync(force: bool = False):
+    """Difunde el snapshot (WS + sensor MQTT) si ha cambiado desde la última vez."""
+    snap = _seq_snapshot()
+    sig = json.dumps(snap, sort_keys=True, default=str)
+    if sig == _seq_sig[0] and not force:
+        return
+    _seq_sig[0] = sig
+    try:
+        mqtt.sequence.update(snap)
+    except Exception as e:
+        print(f"[secuencia] no se pudo actualizar el sensor MQTT: {e}")
+    _spawn(broadcast_sequence())
+
+
+def _robot_ready_for_sequence() -> str | None:
+    """Motivo por el que NO se puede arrancar ahora a mano una secuencia (None = puede)."""
+    s = robot.state
+    if not s.online:
+        return "el robot no está conectado"
+    if s.state not in ("docked", "idle"):
+        return "el robot debe estar en reposo o en la base"
+    return None
+
+
+def _start_plan_now(plan: dict, origin: str) -> dict:
+    why = _robot_ready_for_sequence()
+    if why:
+        return {"ok": False, "error": why}
+    res = sq.start_plan(plan, origin)
+    _seq_sync()
+    return res
+
+
+def _mqtt_plan_runner(plan_id) -> dict:
+    p = next((x for x in schedules.plans if x.get("id") == plan_id), None)
+    if not p:
+        return {"ok": False, "error": "plan no encontrado"}
+    return _on_loop(lambda: _start_plan_now(p, "ha"))
+
+
+def _mqtt_cancel() -> dict:
+    return _on_loop(lambda: _user_stop("cancel"))
+
+
+def _mqtt_skip() -> dict:
+    def _do():
+        res = sq.skip()
+        _seq_sync()
+        return res
+    return _on_loop(_do)
+
+
+def _user_stop(kind: str) -> dict:
+    """stop/home/cancel de una persona (web, HA, MQTT): aborta lo que quede de la secuencia."""
+    if not sq.active:
+        return {"ok": False, "error": "no hay secuencia en curso"}
+    sq.user_event(kind)
+    _seq_sync()
+    return {"ok": True}
+
+
+def _mqtt_user_event(kind: str):
+    """Orden de parar/volver a la base desde HA (hilo MQTT) -> secuenciador."""
+    try:
+        _on_loop(lambda: (sq.user_event(kind), _seq_sync()))
+    except Exception as e:
+        print(f"[secuencia] user_event({kind}) desde MQTT: {e}")
+
+
+sq = Sequencer(_SequenceDriver(), SeqFileStore(_data("sequence_run.json")), time.time)
+mqtt.sequence.canceller = _mqtt_cancel
+mqtt.sequence.skipper = _mqtt_skip
+mqtt.sequence.plan_runner = _mqtt_plan_runner
+mqtt.user_event = _mqtt_user_event
+mqtt.sequence.update(_seq_snapshot())      # estado inicial (idle o último resultado) para el primer discovery
+
+
+def _ca_plans() -> list:
+    """Horarios del mapa activo que dispara CA: los que no se guardan en el robot (exec ca) y, con
+    CA_SCHEDULES (legacy/API local, el robot no guarda horarios), todos."""
+    return [p for p in schedules.for_map(_active_map())
+            if p.get("time") and p.get("enable", True) and (CA_SCHEDULES or not schedules.is_native(p))]
 
 
 # ------- acción de la interfaz -> objeto `control` del robot -------
@@ -864,6 +1083,15 @@ async def broadcast_schedules():
             clients.discard(ws)
 
 
+async def broadcast_sequence():
+    msg = json.dumps({"type": "sequence", "run": _seq_snapshot()})
+    for ws in list(clients):
+        try:
+            await ws.send_text(msg)
+        except Exception:
+            clients.discard(ws)
+
+
 async def broadcast_view():
     msg = json.dumps({"type": "view", "view": view_settings})
     for ws in list(clients):
@@ -972,40 +1200,12 @@ async def _loop():
         mqtt.publish_state()
         if sensor_care.update(robot.state):   # horas de trabajo para el aviso de sensores
             mqtt.publish_sensors()
-        if CA_SCHEDULES:
-            await _run_due_schedules_legacy()
-
-
-async def _run_due_schedules_legacy():
-    """Gen. legacy: CA lanza los horarios a su hora. El robot liga cada horario a un 'plan' de
-    habitaciones compartido, que no encaja con los horarios por habitación de CA; así se usa la
-    misma limpieza por habitaciones que 'Ejecutar ahora' (validada contra el robot real)."""
-    s = robot.state
-    if not s.online or s.state in ("cleaning", "paused", "returning", "mapping"):
-        return
-    now = datetime.datetime.now()
-    stamp = now.strftime("%Y-%m-%d %H:%M")
-    wd_bit = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32, 5: 64, 6: 1}[now.weekday()]   # mismos bits que el robot
-    mins = now.hour * 60 + now.minute
-    for p in schedules.for_map(_active_map()):
-        if not p.get("enable", True) or _legacy_sched["fired"].get(p.get("id")) == stamp:
-            continue
         try:
-            due = cmd._daytime(p.get("time", "")) == mins and cmd._weekday(p.get("days") or []) & wd_bit
-        except (ValueError, AttributeError):
-            continue
-        controls = run_controls(p) if due else []
-        if not controls:
-            continue
-        _legacy_sched["fired"][p.get("id")] = stamp
-        _legacy_sched["last"] = {"ts": time.time(), "name": p.get("name") or "Horario"}
-        print(f"[horarios] lanzo '{p.get('name')}' (lo ejecuta Clean Assistant, no el robot)")
-        _resend_zones_and_prefs()
-        for i, c in enumerate(controls):
-            robot.command(c)
-            if i < len(controls) - 1:
-                await asyncio.sleep(0.3)      # potencia/agua antes de limpiar (como schedule_run)
-        return                                # uno por minuto: el robot ya está ocupado
+            sq.check_schedules(_ca_plans())    # horarios que lanza CA (exec ca; todos con CA_SCHEDULES)
+            sq.tick()                          # avanza la secuencia en curso (si hay)
+            _seq_sync()
+        except Exception as e:
+            print(f"[secuencia] error en el ciclo: {e}")
 
 
 # ------- auto-provisión LOCAL de la identidad del robot (sin nube ni datos guardados) -------
@@ -1235,13 +1435,18 @@ async def lifespan(app: FastAPI):
             print(f"[cloud-local] no se pudo arrancar: {e}")
     mqtt.start()
     print(f"[Clean Assistant] modo={MODE} backend={BACKEND_NAME}")
+    try:
+        sq.resume()                    # única «acción» al arrancar: reanudar una secuencia interrumpida
+        _seq_sync(force=True)
+    except Exception as e:
+        print(f"[secuencia] no se pudo reanudar: {e}")
     task = asyncio.create_task(_loop())
     yield
     task.cancel()
     mqtt.stop()
 
 
-app = FastAPI(title="Clean Assistant", version="0.38.1", lifespan=lifespan)
+app = FastAPI(title="Clean Assistant", version="0.39.0", lifespan=lifespan)
 
 
 @app.get("/api/state")
@@ -1420,13 +1625,13 @@ async def _wait_work_mode(modes, timeout_s: float) -> bool:
     return False
 
 
-async def _clean_zones(ids) -> dict:
+async def _clean_zones(ids, twice=None) -> dict:
     """Limpia ahora las zonas de limpieza del mapa activo (o solo las de `ids`).
     Gen. nueva (7090…): el robot solo acepta set_area en «zonas listas» (workMode 35, al que entra con
     get_map mask 2) y para el mapa activo; fuera de ese modo la descarta en silencio y set_mode 6/1 no
     hace nada. Secuencia de la app oficial: get_map mask 2 -> set_area -> set_mode 6/1."""
     mh = _map_head_id()
-    zs = zones.cleaning_zones(mh, ids)
+    zs = zones.cleaning_zones(mh, ids, twice)
     if not zs:
         return {"ok": False, "error": "no hay zonas de limpieza en el mapa activo"}
     if LEGACY:   # la gen. legacy limpia las zonas con set_area area_type 3 (conga_core/legacy)
@@ -1453,6 +1658,7 @@ async def post_command(payload: dict):
         res = await _clean_zones(payload.get("zones"))
         if res.get("ok"):
             _clean_trigger["ts"] = time.time()
+            _clean_trigger["seq"] = None
             _clean_trigger["rooms"] = []
         await broadcast()
         return res
@@ -1460,11 +1666,15 @@ async def post_command(payload: dict):
         control = build(action, payload)
     except (KeyError, ValueError) as e:
         return {"ok": False, "error": str(e)}
+    if action == "home" and sq.active:
+        sq.user_event("home")              # una persona manda a la base: no se siguen lanzando pasos
+        _seq_sync()
     if action in ("start", "clean_rooms", "clean_all"):
         _resend_zones_and_prefs()
     result = robot.command(control)
     if action in ("start", "clean_rooms", "clean_all"):   # limpieza lanzada desde CA -> "manual"
         _clean_trigger["ts"] = time.time()
+        _clean_trigger["seq"] = None
         _clean_trigger["rooms"] = payload.get("rooms", [])
     _optimistic_state(action, payload)
     mqtt.note_web_command(action, payload)
@@ -1847,6 +2057,8 @@ def _reconcile_schedules() -> bool:
             schedules.upsert(plan_from_order(o, mid))
             changed = True
     for p in plans:                                   # CA -> robot (subir los que falten)
+        if not schedules.is_native(p):
+            continue                                  # exec ca (zonas / varios pasos) o rutina sin hora: no va al robot
         if _plan_key(p) not in okeys and cmd._order_id(p) not in oids:
             robot.command(schedules.order_command(p, mid, _rooms_meta()))
     return changed
@@ -2091,12 +2303,36 @@ def get_suggested_schedules():
     return {"suggested": sug}
 
 
+def _plan_error(msg: str, code: int = 400):
+    return JSONResponse({"ok": False, "error": msg}, status_code=code)
+
+
+def _plan_rooms_zones():
+    """Habitaciones y zonas del mapa activo para validar destinos; None = no se comprueba (sin mapa)."""
+    rooms = [r for r in ((getattr(robot, "map", None) or {}).get("rooms") or []) if r.get("id") is not None]
+    zs = None if LOCAL_API else zones.for_map(_active_map())
+    return (rooms or None), zs
+
+
 @app.post("/api/schedules/save")
 async def schedule_save(payload: dict):
     plan = payload.get("plan") or payload
     plan.setdefault("mapid", _active_map())      # el horario pertenece al mapa activo
-    p = schedules.upsert(plan)
-    robot.command(schedules.order_command(p, _map_head_id(), _rooms_meta()))
+    if plan.get("steps") is not None and not isinstance(plan["steps"], list):
+        return _plan_error("steps: formato inválido")
+    normalize_once(plan)                          # «una vez»: fija date y days
+    errs = validate_plan_schedule(plan)
+    rooms, zs = _plan_rooms_zones()
+    errs += seq_steps.validate_plan(plan, rooms, zs)
+    if errs:
+        return _plan_error("; ".join(errs))
+    old = next((x for x in schedules.plans if x.get("id") == plan.get("id")), None) if plan.get("id") else None
+    was_native = bool(old) and schedules.is_native(old)
+    p = schedules.upsert(plan)                    # calcula `exec`
+    if was_native and not schedules.is_native(p):
+        robot.command(schedules.delete_command(old))      # nativo -> CA: fuera del robot (si no, correría dos veces)
+    if schedules.is_native(p):
+        robot.command(schedules.order_command(p, _map_head_id(), _rooms_meta()))
     await broadcast_schedules()
     mqtt.publish_discovery()          # añade/refresca el switch del horario en HA
     return {"ok": True, "plan": p, "schedules": schedules.for_map(_active_map())}
@@ -2106,7 +2342,8 @@ async def schedule_save(payload: dict):
 async def schedule_toggle(payload: dict):
     p = schedules.toggle(payload["id"], payload.get("enable", True))
     if p:
-        robot.command(schedules.order_command(p, _map_head_id(), _rooms_meta()))
+        if schedules.is_native(p):                # los de CA no se suben al robot: solo cambia su `enable`
+            robot.command(schedules.order_command(p, _map_head_id(), _rooms_meta()))
         mqtt.reflect_schedule(p)
     await broadcast_schedules()
     return {"ok": True, "schedules": schedules.for_map(_active_map())}
@@ -2116,7 +2353,11 @@ async def schedule_toggle(payload: dict):
 async def schedule_delete(payload: dict):
     p = schedules.delete(payload["id"])
     if p:
-        robot.command(schedules.delete_command(p))
+        if schedules.is_native(p):
+            robot.command(schedules.delete_command(p))
+        if sq.active and sq.run.get("plan_id") == p["id"]:
+            sq.user_event("cancel")               # borrar el horario en plena ejecución la cancela
+            _seq_sync()
         mqtt.forget_schedule(p["id"])   # retira el switch y el botón "Ejecutar" del horario en HA
     await broadcast_schedules()
     return {"ok": True, "schedules": schedules.for_map(_active_map())}
@@ -2124,11 +2365,18 @@ async def schedule_delete(payload: dict):
 
 @app.post("/api/schedules/run")
 async def schedule_run(payload: dict):
-    """Ejecuta AHORA las habitaciones de un plan guardado, sin esperar a su hora. Útil para
-    lanzar un plan desde Home Assistant (botón "Ejecutar …") o por REST."""
+    """Ejecuta AHORA un plan guardado, sin esperar a su hora. Los planes de CA (zonas / varios pasos)
+    van al secuenciador; los nativos de siempre, con las habitaciones y la potencia de la primera.
+    Útil para lanzar un plan desde Home Assistant (botón "Ejecutar …") o por REST."""
     p = next((x for x in schedules.plans if x.get("id") == payload.get("id")), None)
     if not p:
         return {"ok": False, "error": "plan no encontrado"}
+    if p.get("exec") == "ca" or len(p.get("steps") or []) > 1:
+        res = _start_plan_now(p, "manual")
+        if res.get("ok"):
+            await broadcast_sequence()
+            return {"ok": True, "plan": p["id"], "run_id": res.get("run_id")}
+        return res
     controls = run_controls(p)
     if not controls:
         return {"ok": False, "error": "el plan no tiene habitaciones"}
@@ -2139,9 +2387,51 @@ async def schedule_run(payload: dict):
             await asyncio.sleep(0.3)          # deja que potencia/agua/mopa lleguen antes de limpiar
     ids = [r["room"] for r in p.get("rooms", []) if r.get("room") is not None]
     _clean_trigger["ts"] = time.time()        # limpieza lanzada desde CA -> "manual"
+    _clean_trigger["seq"] = None
     _clean_trigger["rooms"] = ids
     await broadcast()
     return {"ok": True, "plan": p["id"], "rooms": ids}
+
+
+# ---- secuencias de varios pasos (horarios CA y «Secuencia rápida») ----
+@app.get("/api/sequence")
+def get_sequence():
+    """Secuencia en curso: {"run": snapshot}; sin ninguna activa, {"idle": true} (+ "last" con la
+    última, ya terminada, si la hay)."""
+    snap = _seq_snapshot()
+    if snap["status"] == "running":
+        return {"run": snap}
+    return {"idle": True, **({"last": snap} if sq.run else {})}
+
+
+@app.post("/api/sequence/run")
+async def sequence_run(payload: dict):
+    """Secuencia ad hoc: {steps: [...], name?}. Mismo esquema de pasos que un horario CA."""
+    steps = payload.get("steps")
+    rooms, zs = _plan_rooms_zones()
+    errs = seq_steps.validate_steps(steps, rooms, zs)
+    if errs:
+        return _plan_error("; ".join(errs))
+    why = _robot_ready_for_sequence()
+    if why:
+        return {"ok": False, "error": why}
+    res = sq.start(steps, payload.get("name") or "Secuencia rápida", "manual")
+    _seq_sync()
+    return res
+
+
+@app.post("/api/sequence/cancel")
+async def sequence_cancel(payload: dict = None):
+    """Cancela lo que queda de la secuencia (el paso en curso sigue; para pararlo, «Volver a la base»)."""
+    return _user_stop("cancel")
+
+
+@app.post("/api/sequence/skip")
+async def sequence_skip(payload: dict = None):
+    """Termina el paso actual (lo manda a la base) y sigue con el siguiente."""
+    res = sq.skip()
+    _seq_sync()
+    return res
 
 
 # ---- horarios REALES guardados en el robot (getOrder6090), incluidos los de la app Cecotec ----
@@ -2276,6 +2566,8 @@ async def config_import(payload: dict):
         zones._save()
     if isinstance(payload.get("schedules"), list):
         schedules.plans = payload["schedules"]
+        for p in schedules.plans:
+            p["exec"] = derive_exec(p)        # steps/once/exec viajan en el backup; exec se recalcula
         schedules._save()
     if isinstance(payload.get("view"), dict):
         view_settings["rot"] = int(payload["view"].get("rot", 0)) % 4
@@ -2287,7 +2579,8 @@ async def config_import(payload: dict):
             _send_zone_group("restricted")
             _send_zone_group("cleaning")
             for p in schedules.for_map(active):
-                robot.command(schedules.order_command(p, active, _rooms_meta()))
+                if schedules.is_native(p):
+                    robot.command(schedules.order_command(p, active, _rooms_meta()))
             # restaura nombres/tipo/suelo de habitación en el robot si las del backup coinciden
             # con las del mapa cargado (mismo robot que las perdió). Distinto robot -> ids no
             # coinciden y no se aplica (los datos quedan guardados igualmente en el backup).
@@ -2372,6 +2665,8 @@ async def websocket(ws: WebSocket):
         await ws.send_text(json.dumps({"type": "maps", **_maps_payload()}))
     if history.entries:
         await ws.send_text(json.dumps({"type": "history", "history": history.list()}))
+    if sq.run:
+        await ws.send_text(json.dumps({"type": "sequence", "run": _seq_snapshot()}))
     try:
         while True:
             await ws.receive_text()   # el cliente no envía; solo mantenemos abierto
