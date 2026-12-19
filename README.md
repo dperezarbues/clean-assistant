@@ -134,6 +134,15 @@ develop the interface without a Conga.
   from the official app; uploads Clean Assistant's).
 - The robot's clock is set on connect (`set_time`) so schedules **fire at the correct
   time** even after a long time without the cloud (using the Home Assistant time zone).
+- **Only once**: a schedule that runs a single time (date within the next 7 days) and then switches
+  itself off. Stays in the robot (it disables itself) unless it also uses zones or several steps.
+- **Zones and multi-step cleans** (e.g. vacuum, then mop): a plan with zones or more than one step is
+  run by Clean Assistant, not the robot (badge "CA", nothing is uploaded to the robot). Each step
+  waits for the robot to be docked, a pause and a battery minimum (40 %) before starting. Banner with
+  *Cancel* / *Skip step*; also a **Quick sequence** to run steps once without saving. Plain room
+  schedules (e.g. "Kitchen Saturday 9:00") stay robot-native exactly as before.
+- **Home Assistant**: `Sequence` sensor (idle/running/done/failed/aborted/missed), cancel and skip
+  buttons, an attention binary sensor and a ready-made notification blueprint (`notify_sequence`).
 
 ### 🏠 House maps
 - List, **switch**, rename, **create** (remaps the house) and **delete** maps —

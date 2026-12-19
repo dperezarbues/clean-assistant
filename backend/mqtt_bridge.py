@@ -186,6 +186,7 @@ class MqttBridge:
             "mode": env("DEFAULT_MODE", "Auto"), "base_type": "Base de carga", "turbo_carpet": False,
         }
         self.zone_buttons = ZoneButtons(self)   # botones de zonas de limpieza (backend/mqtt_zones.py)
+        self.user_event = None                  # app.py: callable(kind) -> secuenciador (stop/home de una persona)
         self.sequence = SequenceEntities(self)  # sensor/botones de secuencias (backend/mqtt_sequence.py)
         self.t_state = f"conga/{self.node}/state"
         self.t_cmd = f"conga/{self.node}/command"
@@ -1282,7 +1283,8 @@ class MqttBridge:
                 enable = (payload == "on")
                 p = self.schedules.toggle(pid, enable)
                 if p:
-                    self._cmd(self.schedules.order_command(p, self._map_head_id(), self._rooms()))
+                    if self.schedules.is_native(p):     # los de CA (zonas / varios pasos) no están en el robot
+                        self._cmd(self.schedules.order_command(p, self._map_head_id(), self._rooms()))
                     self._pub(f"conga/{node}/sched/{pid}", payload)
                 return
 
@@ -1301,8 +1303,12 @@ class MqttBridge:
                     self.pre_clean_resend()
                 self._cmd(cmd.start())
         elif c in ("pause", "stop"):
+            if c == "stop" and self.user_event:
+                self.user_event("stop")         # parar = abortar el resto de la secuencia; pausa no
             self._cmd(cmd.cancel_home() if state == "returning" else cmd.pause())
         elif c == "return_to_base":
+            if self.user_event:
+                self.user_event("home")
             self._cmd(cmd.home())
         elif c == "clean_spot":
             if self.pre_clean_resend:

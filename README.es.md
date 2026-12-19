@@ -133,6 +133,15 @@ para desarrollar la interfaz sin un Conga.
   de la app oficial; sube los de Clean Assistant).
 - El robot se pone en hora al conectar (`set_time`) para que **disparen a la hora
   correcta** aunque lleve tiempo sin nube (con zona horaria de Home Assistant).
+- **Solo una vez**: un horario que se ejecuta una sola vez (fecha dentro de los próximos 7 días) y se
+  desactiva solo. Se queda en el robot (él mismo se desactiva) salvo que use zonas o varios pasos.
+- **Zonas y limpiezas de varios pasos** (p. ej. aspirar y luego fregar): un plan con zonas o más de un
+  paso lo ejecuta Clean Assistant, no el robot (insignia «CA», no se sube al robot). Cada paso espera a
+  que el robot esté en la base, una pausa y un mínimo de batería (40 %). Banner con *Cancelar* /
+  *Saltar paso*; también una **Secuencia rápida** para lanzar pasos sin guardarlos. Los horarios de
+  habitaciones de siempre («Cocina sábado 9:00») siguen siendo nativos del robot, exactamente igual.
+- **Home Assistant**: sensor `Secuencia` (idle/running/done/failed/aborted/missed), botones de cancelar y
+  saltar, sensor de atención y un blueprint de avisos (`notify_sequence`).
 
 ### 🏠 Mapas de la casa
 - Listar, **cambiar**, renombrar, **crear** (remapea la casa) y **borrar** mapas —

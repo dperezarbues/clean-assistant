@@ -30,6 +30,10 @@ Ideas y trabajo pendiente para seguir mejorando Clean Assistant. Estado de refer
 - **Zonas** por mapa: prohibida, sin fregona, x2; adopta las de la app oficial.
 - **Horarios** por mapa con modo por habitación, sincronizados en ambos sentidos; planes
   sugeridos; ejecutar un plan bajo demanda.
+- **Horarios «solo una vez», con zonas y de varios pasos** *(v0.39)*: «una vez» nativo del robot
+  (`repeat 0`), planes CA con zonas / varios pasos (secuenciador persistido que reanuda tras reiniciar,
+  espera base + pausa + batería entre pasos), banner Cancelar/Saltar, secuencia rápida, sensor y botones
+  en HA y blueprint de avisos. Pendiente de comprobar en vivo (notas/32, L1–L12).
 - **Actividad**: historial paginado, habitaciones en orden de limpieza y **estadísticas totales**.
   *(v0.27.0)*
 - **Salud de la batería** y **aviso de limpiar los sensores** cada 35 h. *(v0.28–v0.29)*
