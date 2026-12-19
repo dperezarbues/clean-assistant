@@ -303,6 +303,23 @@
   .sched .actions{display:flex;gap:8px;margin-top:11px}
   .sched .actions .btn{padding:9px;font-size:12.5px}
   .perroom{display:flex;flex-wrap:wrap;gap:5px}
+  /* horarios: insignias, pasos y banner de secuencia */
+  .sbadges{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 0}
+  .sbadge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--inset);color:var(--muted)}
+  .sbadge.ca{background:var(--accent-soft);color:var(--accent-ink)}
+  .sbadge.bad{color:var(--critical)}
+  .ssteps{font-size:12.5px;color:var(--muted);margin:9px 0 0;line-height:1.5}
+  .stepcard{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+  .stephead{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+  .stephead b{font-size:13.5px;flex:1}
+  .stepcard .iconbtn{width:28px;height:28px;font-size:13px}
+  .stepcard .rooms{margin:4px 0 6px}
+  .seqbanner{position:sticky;top:0;z-index:5;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent-ink);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:13px}
+  .seqbanner[hidden]{display:none}
+  .seqbanner .sqt{font-weight:650}
+  .seqbanner .sqs{margin-top:2px}
+  .seqbanner .sqb{display:flex;gap:8px;margin-top:8px}
+  .seqbanner .btn{width:auto;padding:6px 12px;font-size:12px}
   .pr{font-size:11.5px;color:var(--muted);background:var(--inset);padding:4px 9px;border-radius:7px}
   .pr b{color:var(--ink);font-weight:600}
   .zrow{display:flex;align-items:center;gap:11px;padding:12px 0;border-top:1px solid var(--line)}
@@ -420,6 +437,7 @@
     </section>
 
     <section class="card panel">
+      <div class="seqbanner notuya" id="seqBanner" hidden role="status" aria-live="polite"></div>
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" aria-selected="true" data-pane="limpieza">Limpieza</button>
         <button class="tab notuya" role="tab" aria-selected="false" data-pane="zonas">Zonas</button>
@@ -476,7 +494,7 @@
       <div class="tabpane" data-pane="horarios">
         <p class="hint">El robot limpia solo a la hora y días elegidos, con el modo de cada habitación.</p>
         <div id="schedList"></div>
-        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button></div>
+        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button><button class="btn ghost" id="quickSeq">Secuencia rápida</button></div>
 
         <div id="suggestedWrap" style="display:none">
           <div class="phead" style="margin-top:18px">Planes sugeridos</div>
@@ -488,12 +506,21 @@
           <div class="phead" id="schedEditTitle">Nuevo horario</div>
           <div class="field"><label>Nombre</label><input type="text" id="sName" class="tinput" placeholder="Noche entre semana"/></div>
           <div class="field"><label>Hora</label><input type="time" id="sTime" class="tinput" value="22:30"/></div>
-          <div class="field"><label>Días</label><div class="days edit" id="sDays"></div></div>
-          <div class="field"><label>Habitaciones</label><div class="rooms" id="sRooms"></div></div>
-          <div class="phead">Modo por habitación</div>
-          <div id="roomModes"></div>
+          <div class="field"><div class="rmx2" style="margin:0"><span>Solo una vez</span><button class="toggle" id="sOnce" aria-pressed="false"></button></div></div>
+          <div class="field" id="sDateRow" style="display:none"><label>Día</label><select id="sDate" class="tinput"></select><p class="hint" id="sDateHint" style="margin:6px 0 0"></p></div>
+          <div class="field" id="sDaysRow"><label>Días</label><div class="days edit" id="sDays"></div></div>
+          <p class="hint" id="sNoTimeHint" style="display:none">Sin hora: es una rutina que lanzas a mano o desde Home Assistant.</p>
+          <div id="sSimple">
+            <div class="field"><label>Habitaciones</label><div class="rooms" id="sRooms"></div></div>
+            <div class="phead">Modo por habitación</div>
+            <div id="roomModes"></div>
+          </div>
+          <div id="sStepsWrap" style="display:none"><div class="phead">Pasos</div><div id="sSteps"></div></div>
+          <p class="hint" id="sCaHint" style="display:none;color:var(--accent-ink)">Lo ejecuta Clean Assistant (no se guarda en el robot).</p>
+          <div class="btnrow" style="margin-top:8px"><button class="btn ghost" id="addStep">+ Añadir paso</button></div>
           <div class="btnrow">
             <button class="btn" id="saveSched">Guardar horario</button>
+            <button class="btn ghost" id="runQuick" style="display:none">Ejecutar ahora</button>
             <button class="btn ghost" id="cancelSched">Cancelar</button>
           </div>
         </div>
@@ -854,6 +881,64 @@
   "Manual":{en:"Manual",pt:"Manual",fr:"Manuel",pl:"Ręczne",de:"Manuell",it:"Manuale",nl:"Handmatig",ca:"Manual"},
   "Toda la casa":{en:"Whole house",pt:"Toda a casa",fr:"Toute la maison",pl:"Cały dom",de:"Ganzes Haus",it:"Tutta la casa",nl:"Hele huis",ca:"Tota la casa"},
   "¿Vaciar el registro de actividad? No se puede deshacer.":{en:"Clear the activity log? This can't be undone.",pt:"Limpar o registo de atividade? Não pode ser desfeito.",fr:"Vider le journal d’activité ? Action irréversible.",pl:"Wyczyścić rejestr aktywności? Nie można cofnąć.",de:"Aktivitätsprotokoll leeren? Kann nicht rückgängig gemacht werden.",it:"Svuotare il registro attività? Non è reversibile.",nl:"Activiteitenlogboek wissen? Kan niet ongedaan worden gemaakt.",ca:"Buidar el registre d'activitat? No es pot desfer."},
+  // — horarios: una vez, pasos y secuencias —
+  "Solo una vez":{en:"Only once",pt:"Só uma vez",fr:"Une seule fois",pl:"Tylko raz",de:"Nur einmal",it:"Solo una volta",nl:"Eenmalig",ca:"Només una vegada"},
+  "Día":{en:"Day",pt:"Dia",fr:"Jour",pl:"Dzień",de:"Tag",it:"Giorno",nl:"Dag",ca:"Dia"},
+  "Hoy":{en:"Today",pt:"Hoje",fr:"Aujourd’hui",pl:"Dziś",de:"Heute",it:"Oggi",nl:"Vandaag",ca:"Avui"},
+  "Mañana":{en:"Tomorrow",pt:"Amanhã",fr:"Demain",pl:"Jutro",de:"Morgen",it:"Domani",nl:"Morgen",ca:"Demà"},
+  "Se ejecutará el {when}":{en:"Will run on {when}",pt:"Será executado em {when}",fr:"S’exécutera le {when}",pl:"Uruchomi się: {when}",de:"Läuft am {when}",it:"Verrà eseguito: {when}",nl:"Wordt uitgevoerd op {when}",ca:"S’executarà el {when}"},
+  "Esa hora ya ha pasado hoy; elige otro día.":{en:"That time has already passed today; pick another day.",pt:"Essa hora já passou hoje; escolhe outro dia.",fr:"Cette heure est déjà passée aujourd’hui ; choisissez un autre jour.",pl:"Ta godzina już minęła; wybierz inny dzień.",de:"Diese Uhrzeit ist heute schon vorbei; wähle einen anderen Tag.",it:"Quell’ora è già passata oggi; scegli un altro giorno.",nl:"Dat tijdstip is vandaag al voorbij; kies een andere dag.",ca:"Aquesta hora ja ha passat avui; tria un altre dia."},
+  "Pasos":{en:"Steps",pt:"Passos",fr:"Étapes",pl:"Kroki",de:"Schritte",it:"Passaggi",nl:"Stappen",ca:"Passos"},
+  "+ Añadir paso":{en:"+ Add step",pt:"+ Adicionar passo",fr:"+ Ajouter une étape",pl:"+ Dodaj krok",de:"+ Schritt hinzufügen",it:"+ Aggiungi passaggio",nl:"+ Stap toevoegen",ca:"+ Afegeix un pas"},
+  "Paso {n}":{en:"Step {n}",pt:"Passo {n}",fr:"Étape {n}",pl:"Krok {n}",de:"Schritt {n}",it:"Passaggio {n}",nl:"Stap {n}",ca:"Pas {n}"},
+  "Nombre del paso (opcional)":{en:"Step name (optional)",pt:"Nome do passo (opcional)",fr:"Nom de l’étape (facultatif)",pl:"Nazwa kroku (opcjonalnie)",de:"Name des Schritts (optional)",it:"Nome del passaggio (facoltativo)",nl:"Naam van de stap (optioneel)",ca:"Nom del pas (opcional)"},
+  "Qué limpiar":{en:"What to clean",pt:"O que limpar",fr:"Quoi nettoyer",pl:"Co sprzątać",de:"Was reinigen",it:"Cosa pulire",nl:"Wat schoonmaken",ca:"Què netejar"},
+  "Aún no hay zonas de limpieza.":{en:"No cleaning zones yet.",pt:"Ainda não há zonas de limpeza.",fr:"Aucune zone de nettoyage pour l’instant.",pl:"Brak stref sprzątania.",de:"Noch keine Reinigungszonen.",it:"Ancora nessuna zona di pulizia.",nl:"Nog geen schoonmaakzones.",ca:"Encara no hi ha zones de neteja."},
+  "Aspirar":{en:"Vacuum",pt:"Aspirar",fr:"Aspirer",pl:"Odkurzanie",de:"Saugen",it:"Aspirare",nl:"Zuigen",ca:"Aspirar"},
+  "Aspirar y fregar":{en:"Vacuum and mop",pt:"Aspirar e esfregar",fr:"Aspirer et laver",pl:"Odkurzanie i mopowanie",de:"Saugen und wischen",it:"Aspirare e lavare",nl:"Zuigen en dweilen",ca:"Aspirar i fregar"},
+  "Fregar":{en:"Mop",pt:"Esfregar",fr:"Laver",pl:"Mopowanie",de:"Wischen",it:"Lavare",nl:"Dweilen",ca:"Fregar"},
+  "Si falla":{en:"If it fails",pt:"Se falhar",fr:"En cas d’échec",pl:"Gdy się nie uda",de:"Bei Fehler",it:"Se fallisce",nl:"Bij mislukking",ca:"Si falla"},
+  "Abortar":{en:"Abort",pt:"Abortar",fr:"Annuler",pl:"Przerwij",de:"Abbrechen",it:"Interrompi",nl:"Afbreken",ca:"Avorta"},
+  "Saltar":{en:"Skip",pt:"Saltar",fr:"Ignorer",pl:"Pomiń",de:"Überspringen",it:"Salta",nl:"Overslaan",ca:"Salta"},
+  "Espera antes del siguiente paso (s)":{en:"Wait before the next step (s)",pt:"Espera antes do passo seguinte (s)",fr:"Attente avant l’étape suivante (s)",pl:"Przerwa przed kolejnym krokiem (s)",de:"Pause vor dem nächsten Schritt (s)",it:"Attesa prima del passaggio successivo (s)",nl:"Wachttijd voor de volgende stap (s)",ca:"Espera abans del pas següent (s)"},
+  "Subir":{en:"Move up",pt:"Subir",fr:"Monter",pl:"W górę",de:"Nach oben",it:"Su",nl:"Omhoog",ca:"Puja"},
+  "Bajar":{en:"Move down",pt:"Descer",fr:"Descendre",pl:"W dół",de:"Nach unten",it:"Giù",nl:"Omlaag",ca:"Baixa"},
+  "Quitar paso":{en:"Remove step",pt:"Remover passo",fr:"Supprimer l’étape",pl:"Usuń krok",de:"Schritt entfernen",it:"Rimuovi passaggio",nl:"Stap verwijderen",ca:"Treu el pas"},
+  "Lo ejecuta Clean Assistant (no se guarda en el robot).":{en:"Run by Clean Assistant (not stored on the robot).",pt:"Executado pelo Clean Assistant (não fica guardado no robô).",fr:"Exécuté par Clean Assistant (non enregistré dans le robot).",pl:"Uruchamiane przez Clean Assistant (nie zapisane w robocie).",de:"Wird von Clean Assistant ausgeführt (nicht im Roboter gespeichert).",it:"Eseguito da Clean Assistant (non salvato nel robot).",nl:"Wordt door Clean Assistant uitgevoerd (niet in de robot opgeslagen).",ca:"L’executa Clean Assistant (no es desa al robot)."},
+  "Sin hora: es una rutina que lanzas a mano o desde Home Assistant.":{en:"No time: a routine you start by hand or from Home Assistant.",pt:"Sem hora: é uma rotina que lanças à mão ou pelo Home Assistant.",fr:"Sans heure : une routine que vous lancez à la main ou depuis Home Assistant.",pl:"Bez godziny: rutyna uruchamiana ręcznie lub z Home Assistant.",de:"Ohne Uhrzeit: eine Routine, die du von Hand oder über Home Assistant startest.",it:"Senza ora: una routine che avvii a mano o da Home Assistant.",nl:"Geen tijd: een routine die je handmatig of via Home Assistant start.",ca:"Sense hora: una rutina que llances a mà o des de Home Assistant."},
+  "Elige un día.":{en:"Pick a day.",pt:"Escolhe um dia.",fr:"Choisissez un jour.",pl:"Wybierz dzień.",de:"Wähle einen Tag.",it:"Scegli un giorno.",nl:"Kies een dag.",ca:"Tria un dia."},
+  "Elige al menos un paso.":{en:"Add at least one step.",pt:"Adiciona pelo menos um passo.",fr:"Ajoutez au moins une étape.",pl:"Dodaj co najmniej jeden krok.",de:"Füge mindestens einen Schritt hinzu.",it:"Aggiungi almeno un passaggio.",nl:"Voeg minstens één stap toe.",ca:"Afegeix almenys un pas."},
+  "Falta elegir qué limpiar en el paso {n}.":{en:"Step {n} has nothing to clean selected.",pt:"No passo {n} falta escolher o que limpar.",fr:"L’étape {n} n’a rien à nettoyer sélectionné.",pl:"W kroku {n} nie wybrano, co sprzątać.",de:"In Schritt {n} ist nichts zum Reinigen ausgewählt.",it:"Nel passaggio {n} non è stato scelto cosa pulire.",nl:"In stap {n} is niets gekozen om schoon te maken.",ca:"Al pas {n} falta triar què netejar."},
+  "Ejecutar":{en:"Run",pt:"Executar",fr:"Lancer",pl:"Uruchom",de:"Ausführen",it:"Esegui",nl:"Uitvoeren",ca:"Executa"},
+  "Ejecutar ahora":{en:"Run now",pt:"Executar agora",fr:"Lancer maintenant",pl:"Uruchom teraz",de:"Jetzt ausführen",it:"Esegui ora",nl:"Nu uitvoeren",ca:"Executa ara"},
+  "No se pudo ejecutar":{en:"Could not run it",pt:"Não foi possível executar",fr:"Impossible de lancer",pl:"Nie udało się uruchomić",de:"Ausführung nicht möglich",it:"Impossibile eseguire",nl:"Kon niet worden uitgevoerd",ca:"No s’ha pogut executar"},
+  "Secuencia rápida":{en:"Quick sequence",pt:"Sequência rápida",fr:"Séquence rapide",pl:"Szybka sekwencja",de:"Schnellsequenz",it:"Sequenza rapida",nl:"Snelle reeks",ca:"Seqüència ràpida"},
+  "Rutina":{en:"Routine",pt:"Rotina",fr:"Routine",pl:"Rutyna",de:"Routine",it:"Routine",nl:"Routine",ca:"Rutina"},
+  "1 vez":{en:"Once",pt:"1 vez",fr:"1 fois",pl:"Raz",de:"Einmal",it:"1 volta",nl:"Eenmalig",ca:"1 vegada"},
+  "Reprogramar":{en:"Reschedule",pt:"Reprogramar",fr:"Reprogrammer",pl:"Zaplanuj ponownie",de:"Neu planen",it:"Riprogramma",nl:"Opnieuw plannen",ca:"Reprograma"},
+  "Hecho":{en:"Done",pt:"Concluído",fr:"Terminé",pl:"Gotowe",de:"Erledigt",it:"Fatto",nl:"Klaar",ca:"Fet"},
+  "Abortado":{en:"Aborted",pt:"Abortado",fr:"Annulé",pl:"Przerwano",de:"Abgebrochen",it:"Interrotto",nl:"Afgebroken",ca:"Avortat"},
+  "Perdido":{en:"Missed",pt:"Perdido",fr:"Manqué",pl:"Pominięto",de:"Verpasst",it:"Perso",nl:"Gemist",ca:"Perdut"},
+  "Fallido":{en:"Failed",pt:"Falhou",fr:"Échec",pl:"Niepowodzenie",de:"Fehlgeschlagen",it:"Fallito",nl:"Mislukt",ca:"Fallit"},
+  "Parcial":{en:"Partial",pt:"Parcial",fr:"Partiel",pl:"Częściowo",de:"Teilweise",it:"Parziale",nl:"Gedeeltelijk",ca:"Parcial"},
+  "Último: {status}":{en:"Last: {status}",pt:"Último: {status}",fr:"Dernier : {status}",pl:"Ostatnio: {status}",de:"Zuletzt: {status}",it:"Ultimo: {status}",nl:"Laatste: {status}",ca:"Últim: {status}"},
+  "Lo ejecuta Clean Assistant":{en:"Run by Clean Assistant",pt:"Executado pelo Clean Assistant",fr:"Exécuté par Clean Assistant",pl:"Uruchamiane przez Clean Assistant",de:"Von Clean Assistant ausgeführt",it:"Eseguito da Clean Assistant",nl:"Uitgevoerd door Clean Assistant",ca:"L’executa Clean Assistant"},
+  "Secuencia en curso":{en:"Sequence running",pt:"Sequência em curso",fr:"Séquence en cours",pl:"Sekwencja w toku",de:"Sequenz läuft",it:"Sequenza in corso",nl:"Reeks bezig",ca:"Seqüència en curs"},
+  "Secuencia terminada":{en:"Sequence finished",pt:"Sequência concluída",fr:"Séquence terminée",pl:"Sekwencja zakończona",de:"Sequenz beendet",it:"Sequenza terminata",nl:"Reeks afgerond",ca:"Seqüència acabada"},
+  "Secuencia fallida":{en:"Sequence failed",pt:"Sequência falhada",fr:"Séquence en échec",pl:"Sekwencja nieudana",de:"Sequenz fehlgeschlagen",it:"Sequenza fallita",nl:"Reeks mislukt",ca:"Seqüència fallida"},
+  "Secuencia cancelada":{en:"Sequence cancelled",pt:"Sequência cancelada",fr:"Séquence annulée",pl:"Sekwencja anulowana",de:"Sequenz abgebrochen",it:"Sequenza annullata",nl:"Reeks geannuleerd",ca:"Seqüència cancel·lada"},
+  "Secuencia perdida (no arrancó a tiempo)":{en:"Sequence missed (did not start in time)",pt:"Sequência perdida (não arrancou a tempo)",fr:"Séquence manquée (non démarrée à temps)",pl:"Sekwencja pominięta (nie ruszyła na czas)",de:"Sequenz verpasst (nicht rechtzeitig gestartet)",it:"Sequenza persa (non è partita in tempo)",nl:"Reeks gemist (niet op tijd gestart)",ca:"Seqüència perduda (no ha arrencat a temps)"},
+  "Secuencia parcial (algún paso se saltó)":{en:"Partial sequence (a step was skipped)",pt:"Sequência parcial (algum passo foi saltado)",fr:"Séquence partielle (une étape a été ignorée)",pl:"Sekwencja częściowa (pominięto krok)",de:"Teilweise Sequenz (ein Schritt wurde übersprungen)",it:"Sequenza parziale (un passaggio è stato saltato)",nl:"Gedeeltelijke reeks (een stap is overgeslagen)",ca:"Seqüència parcial (s’ha saltat algun pas)"},
+  "Paso {i}/{n}":{en:"Step {i}/{n}",pt:"Passo {i}/{n}",fr:"Étape {i}/{n}",pl:"Krok {i}/{n}",de:"Schritt {i}/{n}",it:"Passaggio {i}/{n}",nl:"Stap {i}/{n}",ca:"Pas {i}/{n}"},
+  "Cancelar secuencia":{en:"Cancel sequence",pt:"Cancelar sequência",fr:"Annuler la séquence",pl:"Anuluj sekwencję",de:"Sequenz abbrechen",it:"Annulla sequenza",nl:"Reeks annuleren",ca:"Cancel·la la seqüència"},
+  "Saltar paso":{en:"Skip step",pt:"Saltar passo",fr:"Ignorer l’étape",pl:"Pomiń krok",de:"Schritt überspringen",it:"Salta passaggio",nl:"Stap overslaan",ca:"Salta el pas"},
+  "Comprobando":{en:"Checking",pt:"A verificar",fr:"Vérification",pl:"Sprawdzanie",de:"Prüfe",it:"Verifica",nl:"Controleren",ca:"Comprovant"},
+  "Aplicando ajustes":{en:"Applying settings",pt:"A aplicar definições",fr:"Application des réglages",pl:"Stosowanie ustawień",de:"Wende Einstellungen an",it:"Applicazione impostazioni",nl:"Instellingen toepassen",ca:"Aplicant ajustos"},
+  "Lanzando":{en:"Starting",pt:"A iniciar",fr:"Démarrage",pl:"Uruchamianie",de:"Startet",it:"Avvio",nl:"Starten",ca:"Llançant"},
+  "Esperando el arranque":{en:"Waiting for start",pt:"A aguardar o arranque",fr:"Attente du démarrage",pl:"Czekanie na start",de:"Warte auf den Start",it:"In attesa dell’avvio",nl:"Wachten op start",ca:"Esperant l’arrencada"},
+  "Esperando la base":{en:"Waiting for the dock",pt:"A aguardar a base",fr:"Attente de la base",pl:"Czekanie na bazę",de:"Warte auf die Station",it:"In attesa della base",nl:"Wachten op het station",ca:"Esperant la base"},
+  "Pausa entre pasos":{en:"Pause between steps",pt:"Pausa entre passos",fr:"Pause entre les étapes",pl:"Przerwa między krokami",de:"Pause zwischen den Schritten",it:"Pausa tra i passaggi",nl:"Pauze tussen stappen",ca:"Pausa entre passos"},
+  "Cerrar":{en:"Close",pt:"Fechar",fr:"Fermer",pl:"Zamknij",de:"Schließen",it:"Chiudi",nl:"Sluiten",ca:"Tanca"},
   // — nombres de día (backend, historial) —
   "lunes":{en:"Monday",pt:"segunda-feira",fr:"lundi",pl:"poniedziałek",de:"Montag",it:"lunedì",nl:"maandag",ca:"dilluns"},
   "martes":{en:"Tuesday",pt:"terça-feira",fr:"mardi",pl:"wtorek",de:"Dienstag",it:"martedì",nl:"dinsdag",ca:"dimarts"},
@@ -2245,7 +2330,8 @@
   document.getElementById('zoomReset').addEventListener('click',zoomReset);
 
   // ---- horarios (setOrder6090) ----
-  var SCHEDULES=[], editingId=null, editorModes={}, editorSel=[];   // editorModes: modo {id:{...}}; editorSel: orden de limpieza
+  var SCHEDULES=[], editingId=null, editorModes={}, editorSel=[];
+  var editorSteps=[], editorStepMode=false, editorOnce=false, editorDate='', editorQuick=false;   // pasos / una vez (ver notes/32)   // editorModes: modo {id:{...}}; editorSel: orden de limpieza
   var ROBOT_ORDERS=[];   // horarios REALES leídos del robot (getOrder6090)
   var LINKMODE='local';  // modo de enlace: local | cloud
   function applyLinkSeg(){ document.querySelectorAll('#linkSeg button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.v===LINKMODE);}); }
@@ -2269,23 +2355,87 @@
   var DAY_KEYS=[['lun','L'],['mar','M'],['mie','X'],['jue','J'],['vie','V'],['sab','S'],['dom','D']];
   function roomName(id){ var r=(ROOMS||[]).filter(function(x){return x.id===id;})[0]; return r?r.name:('Hab '+id); }
 
+  var STAT_LBL={done:'Hecho',aborted:'Abortado',missed:'Perdido',failed:'Fallido',partial:'Parcial'};
+  var WDK=['dom','lun','mar','mie','jue','vie','sab'], WDN=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+  function pad2(n){ return (n<10?'0':'')+n; }
+  function isoDate(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
+  function parseDate(s){ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s||''); return m?new Date(+m[1],+m[2]-1,+m[3]):null; }
+  function dateLabel(d,off){   // «Hoy · 19/12», «Mañana · 20/12», «sábado · 21/12»
+    var base=off===0?t('Hoy'):off===1?t('Mañana'):t(WDN[d.getDay()]);
+    return base+' · '+pad2(d.getDate())+'/'+pad2(d.getMonth()+1);
+  }
+  function stepTargetText(s){
+    var tg=s.target||{};
+    if(tg.type==='zones') return (tg.zones||[]).map(function(id){ var z=ZONES.filter(function(x){return x.id===id;})[0]; return z?z.name:('?'); }).join(', ');
+    if(tg.type==='all') return t('Toda la casa');
+    return (tg.rooms||[]).map(roomName).join(', ');
+  }
+  function stepLabel(s){ return s.label||stepTargetText(s)||t('Paso {n}',{n:''}).trim(); }
   function renderSchedules(){
     var el=document.getElementById('schedList'); if(!el)return; el.innerHTML='';
     if(!SCHEDULES.length){ el.innerHTML='<p class="hint" style="opacity:.65">'+t('Aún no hay horarios.')+'</p>'; return; }
     SCHEDULES.forEach(function(p){
+      var ca=(p.exec==='ca'), steps=p.steps||[], once=!!p.once, noTime=!p.time;
       var days=DAY_KEYS.map(function(d,i){return '<span class="day'+((p.days||[]).indexOf(d[0])>=0?' on':'')+'">'+(CA_DAYLET[CA_LANG][i]||d[1])+'</span>';}).join('');
-      var rooms=(p.rooms||[]).map(function(r,i){return '<span class="pr"><b>'+(i+1)+'. '+roomName(r.room)+'</b> · '+fanLabel(r.fan||'')+(r.twice?' · x2':'')+'</span>';}).join('');
+      var rooms=(ca&&steps.length)?'':(p.rooms||[]).map(function(r,i){return '<span class="pr"><b>'+(i+1)+'. '+roomName(r.room)+'</b> · '+fanLabel(r.fan||'')+(r.twice?' · x2':'')+'</span>';}).join('');
+      var badges=[];
+      if(once){ var dd=parseDate(p.date); badges.push('<span class="sbadge">'+t('1 vez')+(dd?' · '+pad2(dd.getDate())+'/'+pad2(dd.getMonth()+1):'')+'</span>'); }
+      if(noTime) badges.push('<span class="sbadge">'+t('Rutina')+'</span>');
+      if(ca) badges.push('<span class="sbadge ca" title="'+t('Lo ejecuta Clean Assistant')+'">CA</span>');
+      var lr=p.last_run&&p.last_run.status;
+      if(lr&&STAT_LBL[lr]) badges.push('<span class="sbadge'+((lr==='failed'||lr==='missed')?' bad':'')+'">'+t('Último: {status}',{status:t(STAT_LBL[lr])})+'</span>');
       var card=document.createElement('div'); card.className='sched';
-      card.innerHTML='<div class="top"><span class="nm"></span><span class="tm">'+(p.time||'')+'</span><button class="toggle sEn" style="margin-left:auto" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
-        '<div class="days">'+days+'</div><div class="perroom">'+rooms+'</div>'+
-        '<div class="actions"><button class="btn ghost sEd">'+t('Editar')+'</button><button class="btn ghost sDel">'+t('Borrar')+'</button></div>';
+      card.innerHTML='<div class="top"><span class="nm"></span>'+(noTime?'':'<span class="tm">'+(p.time||'')+'</span>')+'<button class="toggle sEn" style="margin-left:auto" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
+        (badges.length?'<div class="sbadges">'+badges.join('')+'</div>':'')+
+        ((once||noTime)?'':'<div class="days">'+days+'</div>')+
+        (steps.length>1||(ca&&steps.length)?'<div class="ssteps"></div>':'')+
+        (rooms?'<div class="perroom">'+rooms+'</div>':'')+
+        '<div class="actions"><button class="btn ghost sRun">'+t('Ejecutar')+'</button><button class="btn ghost sEd">'+t('Editar')+'</button>'+
+        (once&&(lr||!p.enable)?'<button class="btn ghost sRe">'+t('Reprogramar')+'</button>':'')+'<button class="btn ghost sDel">'+t('Borrar')+'</button></div>';
       card.querySelector('.nm').textContent=p.name||p.id;
+      var ss=card.querySelector('.ssteps'); if(ss) ss.textContent=steps.map(function(s,i){return (i+1)+'. '+stepLabel(s);}).join(' → ');
       card.querySelector('.sEn').addEventListener('click',function(){ var on=this.getAttribute('aria-pressed')!=='true'; this.setAttribute('aria-pressed',on); toggleSched(p.id,on); });
+      card.querySelector('.sRun').addEventListener('click',function(){ runSched(p.id,this); });
       card.querySelector('.sEd').addEventListener('click',function(){ openEditor(p); });
+      var re=card.querySelector('.sRe'); if(re) re.addEventListener('click',function(){ openEditor(p,true); });
       card.querySelector('.sDel').addEventListener('click',async function(){ if(await uiConfirm(t('¿Borrar el horario "{name}"?',{name:p.name||p.id}))) delSched(p.id); });
       el.appendChild(card);
     });
   }
+  function postJSON(path,body){ return fetch(BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();}); }
+  function runSched(id,btn){
+    if(btn)btn.disabled=true;
+    postJSON('api/schedules/run',{id:id}).then(function(res){ if(btn)btn.disabled=false;
+      if(res&&res.ok===false) uiAlert(t('No se pudo ejecutar')+(res.error?': '+res.error:'')); })
+      .catch(function(){ if(btn)btn.disabled=false; uiAlert(t('No se pudo ejecutar')); });
+  }
+  // ---- banner de secuencia (WS {type:'sequence',run:{status,plan_id,name,idx,steps_total,step_label,phase,started_ts,error,origin}}) ----
+  var SEQ_TERM={done:'Secuencia terminada',failed:'Secuencia fallida',aborted:'Secuencia cancelada',missed:'Secuencia perdida (no arrancó a tiempo)',partial:'Secuencia parcial (algún paso se saltó)'};
+  var SEQ_PHASE={preflight:'Comprobando',apply:'Aplicando ajustes',launch:'Lanzando',wait_start:'Esperando el arranque',running:'Limpiando',wait_end:'Esperando la base',settle:'Pausa entre pasos',hold:'Comprobando'};
+  var SEQ_DISMISSED=null;
+  function renderSequence(run){
+    var el=document.getElementById('seqBanner'); if(!el)return;
+    var st=run&&!run.idle&&run.status;
+    if(!st){ el.hidden=true; return; }
+    var key=(run.started_ts||'')+'|'+st;
+    var term=!!SEQ_TERM[st];
+    if(term&&SEQ_DISMISSED===key){ el.hidden=true; return; }
+    el.hidden=false; el.innerHTML='';
+    var title=document.createElement('div'); title.className='sqt'; title.textContent=t(term?SEQ_TERM[st]:'Secuencia en curso')+(run.name?' · '+run.name:''); el.appendChild(title);
+    var sub=[];
+    var n=+run.steps_total||0, i=Math.min((+run.idx||0)+1,n||1);   // idx: 0-based (registro del secuenciador)
+    if(n&&!(term&&st==='done')) sub.push(t('Paso {i}/{n}',{i:i,n:n})+(run.step_label?' '+run.step_label:''));
+    var ph=SEQ_PHASE[String(run.phase||'').toLowerCase()]; if(ph&&!term) sub.push(t(ph));
+    if(run.error) sub.push(String(run.error));
+    if(sub.length){ var d=document.createElement('div'); d.className='sqs'; d.textContent=sub.join(' · '); el.appendChild(d); }
+    var bx=document.createElement('div'); bx.className='sqb';
+    function mk(label,fn){ var b=document.createElement('button'); b.className='btn ghost'; b.textContent=t(label); b.addEventListener('click',function(){ b.disabled=true; fn(); }); bx.appendChild(b); }
+    if(term) mk('Cerrar',function(){ SEQ_DISMISSED=key; el.hidden=true; });
+    else { mk('Cancelar secuencia',function(){ postJSON('api/sequence/cancel'); }); mk('Saltar paso',function(){ postJSON('api/sequence/skip'); }); }
+    el.appendChild(bx);
+  }
+  window.renderSequence=renderSequence;
+  fetch(BASE+'api/sequence').then(function(r){return r.json();}).then(function(d){ var r=d&&(d.run||d); if(r&&!SEQ_TERM[r.status]) renderSequence(r); }).catch(function(){});
   // ---- planes sugeridos (según el mapa y el tipo de suelo) ----
   var SUGGESTED=[];
   function renderSuggested(){
@@ -2372,21 +2522,158 @@
       host.appendChild(card);
     });
   }
-  function openEditor(plan){
-    editingId=plan?plan.id:null;
-    document.getElementById('schedEditTitle').textContent=plan?t('Editar horario'):t('Nuevo horario');
+  // ---- una vez: selector de día (próximos 7 días; el robot solo conoce el día de la semana) ----
+  function nextOnceDate(time){   // hoy si faltan >=2 min para la hora, si no mañana
+    var now=new Date(), d=new Date(now.getFullYear(),now.getMonth(),now.getDate()), m=/^(\d+):(\d+)/.exec(time||'');
+    if(m){ var at=new Date(d.getFullYear(),d.getMonth(),d.getDate(),+m[1],+m[2]); if(at-now<120000) d.setDate(d.getDate()+1); }
+    return isoDate(d);
+  }
+  function buildDateSel(keep){
+    var sel=document.getElementById('sDate'); sel.innerHTML='';
+    var base=new Date(); base=new Date(base.getFullYear(),base.getMonth(),base.getDate()), vals=[];
+    for(var k=0;k<7;k++){ var d=new Date(base.getFullYear(),base.getMonth(),base.getDate()+k), o=document.createElement('option');
+      o.value=isoDate(d); o.textContent=dateLabel(d,k); sel.appendChild(o); vals.push(o.value); }
+    editorDate=(keep&&vals.indexOf(keep)>=0)?keep:nextOnceDate(document.getElementById('sTime').value);
+    sel.value=editorDate; updateDateHint();
+  }
+  function updateDateHint(){
+    var h=document.getElementById('sDateHint'), d=parseDate(editorDate), tm=document.getElementById('sTime').value;
+    if(!d){ h.textContent=''; return; }
+    var today=isoDate(new Date()), msg=t('Se ejecutará el {when}',{when:t(WDN[d.getDay()])+' '+pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+(tm?' · '+tm:'')});
+    if(editorDate===today&&tm){ var m=/^(\d+):(\d+)/.exec(tm), at=new Date(); at.setHours(+m[1],+m[2],0,0); if(at-new Date()<0) msg=t('Esa hora ya ha pasado hoy; elige otro día.'); }
+    h.textContent=msg;
+  }
+  function applyEditorLayout(){   // muestra/oculta según una vez y modo de pasos
+    var tm=document.getElementById('sTime').value;
+    document.getElementById('sOnce').setAttribute('aria-pressed',editorOnce?'true':'false');
+    document.getElementById('sDateRow').style.display=editorOnce?'':'none';
+    document.getElementById('sDaysRow').style.display=(editorOnce||(!tm&&editorStepMode))?'none':'';
+    document.getElementById('sNoTimeHint').style.display=(!tm&&editorStepMode&&!editorOnce)?'':'none';
+    document.getElementById('sSimple').style.display=editorStepMode?'none':'';
+    document.getElementById('sStepsWrap').style.display=editorStepMode?'':'none';
+    document.getElementById('addStep').style.display='';
+    document.getElementById('runQuick').style.display=editorStepMode?'':'none';
+    var ca=editorStepMode&&(editorSteps.length>1||editorSteps.some(function(s){return s.target.type==='zones';}));
+    document.getElementById('sCaHint').style.display=ca?'':'none';
+    if(editorOnce)updateDateHint();
+  }
+  // ---- pasos ----
+  var PRESETS={vacuum:{water:'Off',mop:'Off'},both:{water:'Medio',mop:'Estándar'},mop:{fan:'Eco',water:'Medio',mop:'Estándar'}};
+  var PRESET_LBL=[['vacuum','Aspirar'],['both','Aspirar y fregar'],['mop','Fregar']];
+  function newStep(){
+    var n=0; editorSteps.forEach(function(s){ var m=/^s(\d+)$/.exec(s.id); if(m)n=Math.max(n,+m[1]); });
+    return {id:'s'+(n+1),label:'',target:{type:'rooms',rooms:[],zones:[]},settings:Object.assign({mode:'vacuum'},MODE_DEF,PRESETS.vacuum,{fan:'Turbo'}),on_fail:'abort',gap_s:45};
+  }
+  function segOf(opts,cur,onPick){
+    var seg=document.createElement('div'); seg.className='seg';
+    opts.forEach(function(o){ var b=document.createElement('button'); b.textContent=t(o[1]); b.dataset.v=o[0]; if(o[0]===cur)b.setAttribute('aria-pressed','true');
+      b.addEventListener('click',function(){ onPick(o[0]); }); seg.appendChild(b); });
+    return seg;
+  }
+  function lbl(text){ var l=document.createElement('div'); l.className='rmlbl'; l.textContent=t(text); return l; }
+  function iconBtn(txt,title,fn,dis){ var b=document.createElement('button'); b.className='iconbtn'; b.textContent=txt; b.title=t(title); b.setAttribute('aria-label',t(title)); b.disabled=!!dis; b.addEventListener('click',fn); return b; }
+  function renderSteps(){
+    var host=document.getElementById('sSteps'); host.innerHTML='';
+    editorSteps.forEach(function(st,idx){
+      var card=document.createElement('div'); card.className='stepcard';
+      var head=document.createElement('div'); head.className='stephead'; head.innerHTML='<b></b>'; head.firstChild.textContent=t('Paso {n}',{n:idx+1});
+      head.appendChild(iconBtn('▲','Subir',function(){ editorSteps.splice(idx-1,0,editorSteps.splice(idx,1)[0]); renderSteps(); },idx===0));
+      head.appendChild(iconBtn('▼','Bajar',function(){ editorSteps.splice(idx+1,0,editorSteps.splice(idx,1)[0]); renderSteps(); },idx===editorSteps.length-1));
+      head.appendChild(iconBtn('✕','Quitar paso',function(){ editorSteps.splice(idx,1); renderSteps(); }));
+      card.appendChild(head);
+      var lab=document.createElement('input'); lab.type='text'; lab.className='tinput'; lab.value=st.label||''; lab.placeholder=t('Nombre del paso (opcional)');
+      lab.addEventListener('input',function(){ st.label=lab.value; }); card.appendChild(lab);
+      // objetivo
+      card.appendChild(lbl('Qué limpiar'));
+      card.appendChild(segOf([['rooms','Habitaciones'],['zones','Zonas'],['all','Toda la casa']],st.target.type,function(v){ st.target.type=v; renderSteps(); }));
+      if(st.target.type==='rooms'){
+        var rs=document.createElement('div'); rs.className='rooms';
+        (ROOMS||[]).forEach(function(r){ if(r.named===false)return;
+          var on=st.target.rooms.indexOf(r.id)>=0, b=document.createElement('button'); b.className='rchip'+(on?' sel':'');
+          b.innerHTML='<span class="sw" style="background:var('+roomToken(r,(IDX[r.id]!=null?IDX[r.id]:0))+')"></span><span class="rn"></span><span class="ord"></span>';
+          b.querySelector('.rn').textContent=r.name; if(on)b.querySelector('.ord').textContent=st.target.rooms.indexOf(r.id)+1;
+          b.addEventListener('click',function(){ var i=st.target.rooms.indexOf(r.id); if(i>=0)st.target.rooms.splice(i,1); else st.target.rooms.push(r.id); renderSteps(); });
+          rs.appendChild(b); });
+        card.appendChild(rs);
+      } else if(st.target.type==='zones'){
+        var zs=document.createElement('div'); zs.className='rooms';
+        var cz=(ZONES||[]).filter(function(z){return z.kind==='clean'||z.kind==='clean2';});
+        if(!cz.length) zs.innerHTML='<p class="hint" style="opacity:.65;margin:2px 0">'+t('Aún no hay zonas de limpieza.')+'</p>';
+        cz.forEach(function(z){
+          var on=st.target.zones.indexOf(z.id)>=0, b=document.createElement('button'); b.className='rchip'+(on?' sel':'');
+          b.innerHTML='<span class="sw" style="background:var(--accent)"></span><span class="rn"></span><span class="ord"></span>';
+          b.querySelector('.rn').textContent=z.name+(z.kind==='clean2'?' · x2':''); if(on)b.querySelector('.ord').textContent=st.target.zones.indexOf(z.id)+1;
+          b.addEventListener('click',function(){ var i=st.target.zones.indexOf(z.id); if(i>=0)st.target.zones.splice(i,1); else st.target.zones.push(z.id); renderSteps(); });
+          zs.appendChild(b); });
+        card.appendChild(zs);
+      }
+      // ajustes (preset rellena fan/agua/mopa; siguen editables)
+      var se=st.settings;
+      if(!isRobeye()){
+        card.appendChild(lbl('Modo'));
+        card.appendChild(segOf(PRESET_LBL,se.mode,function(v){ se.mode=v; Object.assign(se,PRESETS[v]); renderSteps(); }));
+      }
+      (isRobeye()?['fan']:['fan','water','mop']).forEach(function(field){
+        card.appendChild(lbl(MODE_LBL[field]));
+        card.appendChild(buildModeSeg(field,se[field],function(v){ se[field]=v; }));
+      });
+      var row=document.createElement('div'); row.className='rmx2'; row.innerHTML='<span>'+t('Doble pasada (x2)')+'</span>';
+      var tog=document.createElement('button'); tog.className='toggle'; tog.setAttribute('aria-pressed',se.twice?'true':'false');
+      tog.addEventListener('click',function(){ var on=tog.getAttribute('aria-pressed')!=='true'; tog.setAttribute('aria-pressed',on); se.twice=on; });
+      row.appendChild(tog); card.appendChild(row);
+      card.appendChild(lbl('Si falla'));
+      card.appendChild(segOf([['abort','Abortar'],['skip','Saltar']],st.on_fail||'abort',function(v){ st.on_fail=v; renderSteps(); }));
+      if(idx<editorSteps.length-1){
+        card.appendChild(lbl('Espera antes del siguiente paso (s)'));
+        var gap=document.createElement('input'); gap.type='number'; gap.min=0; gap.max=3600; gap.className='tinput'; gap.value=(st.gap_s==null?45:st.gap_s);
+        gap.addEventListener('input',function(){ st.gap_s=gap.value===''?45:Math.max(0,+gap.value); }); card.appendChild(gap);
+      }
+      host.appendChild(card);
+    });
+    applyEditorLayout();
+  }
+  function stepsFromPlan(plan){   // plan con pasos -> copia editable
+    return (plan.steps||[]).map(function(s,i){
+      var tg=s.target||{type:'all'}, se=s.settings||{};
+      return {id:s.id||('s'+(i+1)),label:s.label||'',target:{type:tg.type||'rooms',rooms:(tg.rooms||[]).slice(),zones:(tg.zones||[]).slice()},
+        settings:{mode:se.mode||'vacuum',fan:se.fan||MODE_DEF.fan,water:se.water||'Off',mop:se.mop||'Off',twice:!!se.twice},
+        on_fail:s.on_fail||'abort',gap_s:s.gap_s==null?45:s.gap_s};
+    });
+  }
+  function enterStepMode(){   // pasa del editor simple al de pasos: las habitaciones elegidas pasan a ser el paso 1
+    if(editorStepMode)return;
+    editorStepMode=true;
+    if(editorSel.length){
+      var s1=newStep(), m=editorModes[editorSel[0]]||MODE_DEF;
+      s1.target.rooms=editorSel.slice(); s1.settings=Object.assign({mode:(m.water==='Off'&&m.mop==='Off')?'vacuum':'both'},{fan:m.fan,water:m.water,mop:m.mop,twice:!!m.twice});
+      editorSteps=[s1];
+    }
+  }
+  function openEditor(plan,reschedule,quick){
+    editingId=plan?plan.id:null; editorQuick=!!quick;
+    document.getElementById('schedEditTitle').textContent=quick?t('Secuencia rápida'):plan?t('Editar horario'):t('Nuevo horario');
     document.getElementById('sName').value=plan?(plan.name||''):'';
-    document.getElementById('sTime').value=plan?(plan.time||'22:30'):'22:30';
+    var hasTime=plan?!!plan.time:!quick;
+    document.getElementById('sTime').value=hasTime?(plan&&plan.time||'22:30'):'';
     buildEditorDays(plan?(plan.days||[]):['lun','mar','mie','jue','vie']);
-    editorModes={}; editorSel=[];
-    if(plan){ (plan.rooms||[]).forEach(function(r){ editorSel.push(r.room); editorModes[r.room]={fan:r.fan||'Normal',water:r.water||'Medio',mop:r.mop||'Estándar',twice:!!r.twice}; }); }
+    editorModes={}; editorSel=[]; editorSteps=[];
+    var useSteps=!!(plan&&plan.steps&&plan.steps.length&&(plan.exec==='ca'||!(plan.rooms||[]).length||plan.steps.length>1||plan.steps[0].target.type!=='rooms'))||!!quick;
+    editorStepMode=useSteps;
+    if(useSteps&&plan) editorSteps=stepsFromPlan(plan);
+    if(useSteps&&!editorSteps.length) editorSteps=[newStep()];
+    if(plan&&!useSteps){ (plan.rooms||[]).forEach(function(r){ editorSel.push(r.room); editorModes[r.room]={fan:r.fan||'Normal',water:r.water||'Medio',mop:r.mop||'Estándar',twice:!!r.twice}; }); }
+    editorOnce=!!(plan&&plan.once);
+    buildDateSel(editorOnce&&!reschedule&&plan?plan.date:null);
+    if(reschedule){ editorOnce=true; }
     buildEditorRooms();
     renderRoomModes();
+    renderSteps();
     document.getElementById('schedList').style.display='none';
     document.getElementById('schedListBtns').style.display='none';
     document.getElementById('robotOrdersWrap').style.display='none';
     var sw=document.getElementById('suggestedWrap'); if(sw)sw.style.display='none';
     document.getElementById('schedEditor').style.display='block';
+    applyEditorLayout();
   }
   function closeEditor(){
     document.getElementById('schedEditor').style.display='none';
@@ -2396,22 +2683,76 @@
     editingId=null;
     renderSuggested();
   }
+  function stepPayload(){
+    return editorSteps.map(function(s){
+      var tg={type:s.target.type}; if(tg.type==='rooms')tg.rooms=s.target.rooms.slice(); if(tg.type==='zones')tg.zones=s.target.zones.slice();
+      var se={mode:s.settings.mode,fan:s.settings.fan,water:s.settings.water,mop:s.settings.mop,twice:!!s.settings.twice};
+      var o={id:s.id,target:tg,settings:se,on_fail:s.on_fail||'abort'};
+      if(s.label&&s.label.trim())o.label=s.label.trim();
+      if(s.gap_s!=null)o.gap_s=s.gap_s;
+      return o;
+    });
+  }
   function collectPlan(){
+    var tm=document.getElementById('sTime').value;
     var days=Array.prototype.map.call(document.querySelectorAll('#sDays .day.on'),function(s){return s.dataset.day;});
-    var ids=editorSel.slice();   // orden de selección = orden de limpieza
-    var p={name:document.getElementById('sName').value.trim()||t('Horario'),time:document.getElementById('sTime').value||'22:30',
-           days:days,rooms:ids.map(function(id){ var m=editorModes[id]||MODE_DEF; return {room:id,fan:m.fan,water:m.water,mop:m.mop,twice:!!m.twice}; }),enable:true};
+    var p={name:document.getElementById('sName').value.trim()||t('Horario'),days:days,enable:true};
+    if(tm)p.time=tm;
+    if(editorOnce){ p.once=true; p.date=editorDate; var d=parseDate(editorDate); p.days=d?[WDK[d.getDay()]]:[]; }
+    else p.once=false;
+    if(editorStepMode){
+      p.steps=stepPayload();
+      if(editorSteps.length===1&&editorSteps[0].target.type==='rooms'){   // un solo paso de habitaciones: también la forma nativa
+        var s0=editorSteps[0];
+        p.rooms=s0.target.rooms.map(function(id){ return {room:id,fan:s0.settings.fan,water:s0.settings.water,mop:s0.settings.mop,twice:!!s0.settings.twice}; });
+      }
+      if(!tm&&!editorOnce)p.days=[];
+    } else {
+      p.time=tm||'22:30';
+      p.rooms=editorSel.slice().map(function(id){ var m=editorModes[id]||MODE_DEF; return {room:id,fan:m.fan,water:m.water,mop:m.mop,twice:!!m.twice}; });
+    }
     if(editingId)p.id=editingId;
     return p;
   }
+  function validateEditor(p){   // devuelve texto de error o ''
+    if(editorOnce){ if(!p.date) return t('Elige un día.'); }
+    else if((p.time||editorStepMode===false)&&!p.days.length) return t('Elige al menos un día.');
+    if(editorStepMode){
+      if(!p.steps.length) return t('Elige al menos un paso.');
+      for(var i=0;i<p.steps.length;i++){ var tg=p.steps[i].target;
+        if((tg.type==='rooms'&&!tg.rooms.length)||(tg.type==='zones'&&!tg.zones.length)) return t('Falta elegir qué limpiar en el paso {n}.',{n:i+1}); }
+    } else if(!p.rooms.length) return t('Elige al menos una habitación.');
+    return '';
+  }
   document.getElementById('newSched').addEventListener('click',function(){ openEditor(null); });
+  document.getElementById('quickSeq').addEventListener('click',function(){ openEditor(null,false,true); });
   document.getElementById('cancelSched').addEventListener('click',closeEditor);
+  document.getElementById('addStep').addEventListener('click',function(){
+    enterStepMode(); editorSteps.push(newStep()); renderSteps();
+  });
+  document.getElementById('sOnce').addEventListener('click',function(){
+    editorOnce=!editorOnce; if(editorOnce)buildDateSel(editorDate); applyEditorLayout();
+  });
+  document.getElementById('sDate').addEventListener('change',function(){ editorDate=this.value; updateDateHint(); });
+  document.getElementById('sTime').addEventListener('input',function(){ applyEditorLayout(); });
+  document.getElementById('sTime').addEventListener('change',function(){ if(editorOnce)updateDateHint(); applyEditorLayout(); });
   document.getElementById('saveSched').addEventListener('click',function(){
+    var p=collectPlan(), err=validateEditor(p);
+    if(err){ uiAlert(err); return; }
+    postJSON('api/schedules/save',{plan:p}).then(function(res){
+      if(res&&res.ok===false){ uiAlert(res.error||t('No se pudo ejecutar')); return; }
+      SCHEDULES=res.schedules||[]; renderSchedules(); closeEditor(); });
+  });
+  document.getElementById('runQuick').addEventListener('click',function(){
+    if(!editorStepMode)return;
     var p=collectPlan();
-    if(!p.days.length){ uiAlert(t('Elige al menos un día.')); return; }
-    if(!p.rooms.length){ uiAlert(t('Elige al menos una habitación.')); return; }
-    fetch(BASE+'api/schedules/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan:p})})
-      .then(function(r){return r.json();}).then(function(res){ SCHEDULES=res.schedules||[]; renderSchedules(); closeEditor(); });
+    if(!p.steps.length){ uiAlert(t('Elige al menos un paso.')); return; }
+    for(var i=0;i<p.steps.length;i++){ var tg=p.steps[i].target;
+      if((tg.type==='rooms'&&!tg.rooms.length)||(tg.type==='zones'&&!tg.zones.length)){ uiAlert(t('Falta elegir qué limpiar en el paso {n}.',{n:i+1})); return; } }
+    var b=this; b.disabled=true;
+    postJSON('api/sequence/run',{steps:p.steps,name:p.name}).then(function(res){ b.disabled=false;
+      if(res&&res.ok===false) uiAlert(t('No se pudo ejecutar')+(res.error?': '+res.error:'')); else closeEditor(); })
+      .catch(function(){ b.disabled=false; uiAlert(t('No se pudo ejecutar')); });
   });
   function toggleSched(id,on){ fetch(BASE+'api/schedules/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,enable:on})}).then(function(r){return r.json();}).then(function(res){SCHEDULES=res.schedules||[];}); }
   function delSched(id){ fetch(BASE+'api/schedules/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(function(r){return r.json();}).then(function(res){SCHEDULES=res.schedules||[];renderSchedules();loadSuggested();}); }
@@ -2802,6 +3143,7 @@
       else if(m.type==='view'){ VIEW=m.view||{rot:0,flip:0}; applyViewBtns(); if(MAP&&!MAP.sample)renderRealMap(); }
       else if(m.type==='zones'){ZONES=m.zones||[];renderZones();if(MAP&&!MAP.sample)renderRealMap();}
       else if(m.type==='schedules'){SCHEDULES=m.schedules||[];renderSchedules();}
+      else if(m.type==='sequence'){renderSequence(m.run);}
       else if(m.type==='orders'){ROBOT_ORDERS=m.orders||[];renderRobotOrders();}
       else if(m.type==='history'){HISTORY=m.history||[];renderHistory();}
       else if(m.type==='maps'){
