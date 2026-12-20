@@ -306,6 +306,7 @@
   /* horarios: insignias, pasos y banner de secuencia */
   .sbadges{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 0}
   .sbadge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--inset);color:var(--muted)}
+  .sched.done{opacity:.55;filter:grayscale(.6)}
   .sbadge.ca{background:var(--accent-soft);color:var(--accent-ink)}
   .sbadge.bad{color:var(--critical)}
   .ssteps{font-size:12.5px;color:var(--muted);margin:9px 0 0;line-height:1.5}
@@ -494,7 +495,7 @@
       <div class="tabpane" data-pane="horarios">
         <p class="hint">El robot limpia solo a la hora y días elegidos, con el modo de cada habitación.</p>
         <div id="schedList"></div>
-        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button><button class="btn ghost" id="quickSeq">Secuencia rápida</button></div>
+        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button><button class="btn ghost" id="quickSeq">Secuencia rápida</button><button class="btn ghost" id="clearDone" style="display:none">Limpiar completados</button></div>
 
         <div id="suggestedWrap" style="display:none">
           <div class="phead" style="margin-top:18px">Planes sugeridos</div>
@@ -606,6 +607,7 @@
         <div class="row onlylegacy"><div class="rt"><div class="t">Mapa persistente</div><div class="d">El robot guarda el mapa y lo reutiliza en cada limpieza</div></div><button class="toggle" id="persistTog"></button></div>
         <div class="row norobeye notuya"><div class="rt"><div class="t">Actualizaciones automáticas</div><div class="d">Recomendado desactivar en local</div></div><button class="toggle" id="otaTog"></button></div>
         <div class="row notuya"><div class="rt"><div class="t">Reenviar zonas y ajustes antes de limpiar</div><div class="d">Si el robot arranca "en frío" y a veces ignora zonas prohibidas o la potencia/agua/mopa guardadas, activa esto para reenviárselas justo antes de cada limpieza. Sustituye las zonas del robot por las de Clean Assistant (las creadas en la app oficial se perderían)</div></div><button class="toggle" id="resendCleanTog"></button></div>
+        <div class="row notuya"><div class="rt"><div class="t">Borrar solos los «una vez» ya ejecutados</div><div class="d">Días que esperar tras ejecutarse (0 = nunca borrar solos).</div></div><input type="number" id="onceAutoclean" min="0" max="365" step="1" value="0" style="width:64px"></div>
         <div class="phead norobeye">Base</div>
         <div class="field norobeye notuya"><label>Tipo de base</label><div class="seg" data-cmd="base_type"><button data-v="Base de carga">Base de carga</button><button data-v="Colector automático" aria-pressed="true">Colector automático</button></div></div>
         <div class="field norobeye notuya"><label>Frecuencia de vaciado</label>
@@ -916,6 +918,12 @@
   "Rutina":{en:"Routine",pt:"Rotina",fr:"Routine",pl:"Rutyna",de:"Routine",it:"Routine",nl:"Routine",ca:"Rutina"},
   "1 vez":{en:"Once",pt:"1 vez",fr:"1 fois",pl:"Raz",de:"Einmal",it:"1 volta",nl:"Eenmalig",ca:"1 vegada"},
   "Reprogramar":{en:"Reschedule",pt:"Reprogramar",fr:"Reprogrammer",pl:"Zaplanuj ponownie",de:"Neu planen",it:"Riprogramma",nl:"Opnieuw plannen",ca:"Reprograma"},
+  "Hecha":{en:"Done",pt:"Concluída",fr:"Faite",pl:"Wykonany",de:"Erledigt",it:"Eseguita",nl:"Uitgevoerd",ca:"Feta"},
+  "Perdida":{en:"Missed",pt:"Perdida",fr:"Manquée",pl:"Pominięty",de:"Verpasst",it:"Persa",nl:"Gemist",ca:"Perduda"},
+  "Limpiar completados":{en:"Clear completed",pt:"Limpar concluídos",fr:"Effacer les terminés",pl:"Wyczyść wykonane",de:"Erledigte entfernen",it:"Pulisci completati",nl:"Voltooide wissen",ca:"Neteja completats"},
+  "¿Borrar los {n} horarios «una vez» ya ejecutados?":{en:"Delete the {n} one-time schedules that already ran?",pt:"Eliminar os {n} horários «uma vez» já executados?",fr:"Supprimer les {n} horaires « une fois » déjà exécutés ?",pl:"Usunąć {n} wykonanych harmonogramów jednorazowych?",de:"Die {n} bereits ausgeführten Einmal-Zeitpläne löschen?",it:"Eliminare le {n} programmazioni «una volta» già eseguite?",nl:"De {n} al uitgevoerde eenmalige schema's verwijderen?",ca:"Esborrar els {n} horaris «una vegada» ja executats?"},
+  "Borrar solos los «una vez» ya ejecutados":{en:"Auto-delete one-time schedules that already ran",pt:"Eliminar sozinhos os «uma vez» já executados",fr:"Supprimer seuls les « une fois » déjà exécutés",pl:"Automatycznie usuwaj wykonane harmonogramy jednorazowe",de:"Ausgeführte Einmal-Zeitpläne automatisch löschen",it:"Elimina da sole le programmazioni «una volta» già eseguite",nl:"Uitgevoerde eenmalige schema's automatisch verwijderen",ca:"Esborrar sols els «una vegada» ja executats"},
+  "Días que esperar tras ejecutarse (0 = nunca borrar solos).":{en:"Days to wait after they ran (0 = never auto-delete).",pt:"Dias a esperar após executarem (0 = nunca eliminar sozinhos).",fr:"Jours d’attente après exécution (0 = ne jamais supprimer seuls).",pl:"Dni oczekiwania po wykonaniu (0 = nigdy nie usuwaj automatycznie).",de:"Tage Wartezeit nach der Ausführung (0 = nie automatisch löschen).",it:"Giorni di attesa dopo l'esecuzione (0 = non eliminare mai da sole).",nl:"Dagen wachten na uitvoering (0 = nooit automatisch verwijderen).",ca:"Dies d'espera després d'executar-se (0 = no esborrar mai sols)."},
   "Hecho":{en:"Done",pt:"Concluído",fr:"Terminé",pl:"Gotowe",de:"Erledigt",it:"Fatto",nl:"Klaar",ca:"Fet"},
   "Abortado":{en:"Aborted",pt:"Abortado",fr:"Annulé",pl:"Przerwano",de:"Abgebrochen",it:"Interrotto",nl:"Afgebroken",ca:"Avortat"},
   "Perdido":{en:"Missed",pt:"Perdido",fr:"Manqué",pl:"Pominięto",de:"Verpasst",it:"Perso",nl:"Gemist",ca:"Perdut"},
@@ -1622,6 +1630,9 @@
   wireToggle('persistTog',function(on){api('persistent_map',{value:on});});
   // imagen del mapa por MQTT: la base se publica siempre (solo al cambiar); esto añade robot + recorrido
   wireToggle('mapLiveTog',function(on){fetch(BASE+'api/prefs/map_image_live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:on})});});
+  (function(){ var oa=document.getElementById('onceAutoclean'); if(oa) oa.addEventListener('change',function(){
+    var v=Math.max(0,Math.min(365,parseInt(this.value,10)||0)); this.value=v;
+    fetch(BASE+'api/prefs/once_autoclean_days',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:v})}); }); })();
   wireToggle('resendCleanTog',function(on){fetch(BASE+'api/prefs/resend_before_clean',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:on})});});
   // intervalo del mapa en vivo (5-30 s): se intenta en cada pose que informa el robot, esto solo
   // acota cuán seguido se publica de verdad (ver publish_map_image() en mqtt_bridge.py)
@@ -2371,8 +2382,11 @@
     return (tg.rooms||[]).map(roomName).join(', ');
   }
   function stepLabel(s){ return s.label||stepTargetText(s)||t('Paso {n}',{n:''}).trim(); }
+  function isDoneOnce(p){ var s=p.once&&p.last_run&&p.last_run.status; return s==='done'||s==='missed'; }
   function renderSchedules(){
     var el=document.getElementById('schedList'); if(!el)return; el.innerHTML='';
+    var nDone=SCHEDULES.filter(isDoneOnce).length, cdb=document.getElementById('clearDone');
+    if(cdb) cdb.style.display=nDone?'':'none';
     if(!SCHEDULES.length){ el.innerHTML='<p class="hint" style="opacity:.65">'+t('Aún no hay horarios.')+'</p>'; return; }
     SCHEDULES.forEach(function(p){
       var ca=(p.exec==='ca'), steps=p.steps||[], once=!!p.once, noTime=!p.time;
@@ -2383,20 +2397,23 @@
       if(noTime) badges.push('<span class="sbadge">'+t('Rutina')+'</span>');
       if(ca) badges.push('<span class="sbadge ca" title="'+t('Lo ejecuta Clean Assistant')+'">CA</span>');
       var lr=p.last_run&&p.last_run.status;
-      if(lr&&STAT_LBL[lr]) badges.push('<span class="sbadge'+((lr==='failed'||lr==='missed')?' bad':'')+'">'+t('Último: {status}',{status:t(STAT_LBL[lr])})+'</span>');
-      var card=document.createElement('div'); card.className='sched';
-      card.innerHTML='<div class="top"><span class="nm"></span>'+(noTime?'':'<span class="tm">'+(p.time||'')+'</span>')+'<button class="toggle sEn" style="margin-left:auto" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
+      var fin=once&&(lr==='done'||lr==='missed');            // «una vez» terminado: en gris, «Hecha»/«Perdida»
+      if(fin){ var when=''; try{ when=new Date(p.last_run.ts*1000).toLocaleString(CA_LANG,{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}); }catch(e){}
+        badges.push('<span class="sbadge'+(lr==='missed'?' bad':' ca')+'">'+t(lr==='done'?'Hecha':'Perdida')+(when?' · '+when:'')+'</span>'); }
+      else if(lr&&STAT_LBL[lr]) badges.push('<span class="sbadge'+((lr==='failed'||lr==='missed')?' bad':'')+'">'+t('Último: {status}',{status:t(STAT_LBL[lr])})+'</span>');
+      var card=document.createElement('div'); card.className='sched'+(fin?' done':'');
+      card.innerHTML='<div class="top"><span class="nm"></span>'+(noTime?'':'<span class="tm">'+(p.time||'')+'</span>')+'<button class="toggle sEn" style="margin-left:auto'+(fin?';display:none':'')+'" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
         (badges.length?'<div class="sbadges">'+badges.join('')+'</div>':'')+
         ((once||noTime)?'':'<div class="days">'+days+'</div>')+
         (steps.length>1||(ca&&steps.length)?'<div class="ssteps"></div>':'')+
         (rooms?'<div class="perroom">'+rooms+'</div>':'')+
-        '<div class="actions"><button class="btn ghost sRun">'+t('Ejecutar')+'</button><button class="btn ghost sEd">'+t('Editar')+'</button>'+
+        '<div class="actions">'+(fin?'':'<button class="btn ghost sRun">'+t('Ejecutar')+'</button><button class="btn ghost sEd">'+t('Editar')+'</button>')+
         (once&&(lr||!p.enable)?'<button class="btn ghost sRe">'+t('Reprogramar')+'</button>':'')+'<button class="btn ghost sDel">'+t('Borrar')+'</button></div>';
       card.querySelector('.nm').textContent=p.name||p.id;
       var ss=card.querySelector('.ssteps'); if(ss) ss.textContent=steps.map(function(s,i){return (i+1)+'. '+stepLabel(s);}).join(' → ');
       card.querySelector('.sEn').addEventListener('click',function(){ var on=this.getAttribute('aria-pressed')!=='true'; this.setAttribute('aria-pressed',on); toggleSched(p.id,on); });
-      card.querySelector('.sRun').addEventListener('click',function(){ runSched(p.id,this); });
-      card.querySelector('.sEd').addEventListener('click',function(){ openEditor(p); });
+      var rn=card.querySelector('.sRun'); if(rn) rn.addEventListener('click',function(){ runSched(p.id,this); });
+      var ed=card.querySelector('.sEd'); if(ed) ed.addEventListener('click',function(){ openEditor(p); });
       var re=card.querySelector('.sRe'); if(re) re.addEventListener('click',function(){ openEditor(p,true); });
       card.querySelector('.sDel').addEventListener('click',async function(){ if(await uiConfirm(t('¿Borrar el horario "{name}"?',{name:p.name||p.id}))) delSched(p.id); });
       el.appendChild(card);
@@ -2725,6 +2742,10 @@
     return '';
   }
   document.getElementById('newSched').addEventListener('click',function(){ openEditor(null); });
+  document.getElementById('clearDone').addEventListener('click',async function(){
+    var n=SCHEDULES.filter(isDoneOnce).length; if(!n) return;
+    if(!(await uiConfirm(t('¿Borrar los {n} horarios «una vez» ya ejecutados?',{n:n})))) return;
+    postJSON('api/schedules/clear_done').then(function(res){ SCHEDULES=(res&&res.schedules)||[]; renderSchedules(); loadSuggested(); }); });
   document.getElementById('quickSeq').addEventListener('click',function(){ openEditor(null,false,true); });
   document.getElementById('cancelSched').addEventListener('click',closeEditor);
   document.getElementById('addStep').addEventListener('click',function(){
@@ -3174,6 +3195,7 @@
     else if(info.backend==='legacy'){ var fb=document.getElementById('fanOffBtn'); if(fb){ fb.textContent=t('Máx');
       fb.parentNode.appendChild(fb); } }   // relabelled "Máx" reads better at the end, not first (review #18)
     var ml=document.getElementById('mapLiveTog'); if(ml) ml.setAttribute('aria-pressed',!!info.map_image_live);
+    var oa=document.getElementById('onceAutoclean'); if(oa&&document.activeElement!==oa) oa.value=info.once_autoclean_days||0;
     var rc=document.getElementById('resendCleanTog'); if(rc) rc.setAttribute('aria-pressed',!!info.resend_before_clean);
     var mli=document.getElementById('mapLiveInterval'),mliv=document.getElementById('mapLiveIntervalV');
     if(mli&&info.map_image_interval&&document.activeElement!==mli){ mli.value=info.map_image_interval; if(mliv)mliv.textContent=info.map_image_interval+' s'; }
