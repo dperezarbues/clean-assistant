@@ -809,10 +809,12 @@ class MqttBridge:
                 self._live_base = lt.cleaned_cells(m) if started else set()
                 self._live_final = False
                 force = True
-                trail, tseq = [], []                    # robot.py acaba de reiniciar la traza
+                trail = []                              # robot.py acaba de reiniciar la traza
+                tseq = [] if hasattr(self.robot, "trail_seq") else None      # robeye/legacy: sin seq
             else:
                 trail = list(getattr(self.robot, "trail", None) or [])
-                tseq = list(getattr(self.robot, "trail_seq", None) or [])   # después de trail (ver robot._trail_add)
+                tseq = getattr(self.robot, "trail_seq", None)   # después de trail (ver robot._trail_add)
+                tseq = None if tseq is None else list(tseq)
             if not new_run:
                 if self._live_run is None:
                     return

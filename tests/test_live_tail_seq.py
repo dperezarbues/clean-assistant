@@ -68,10 +68,23 @@ check(r.trail_seq == [1, 2], r.trail_seq)
 r2._trail_map = 8
 r2._accumulate_trail({"robot_world": {"x": 0.0, "y": 0.0}})
 check(r2.trail_seq == [1] and r2._trail_n == 1, r2.trail_seq)
-# trail reasignado por fuera (tests/otros backends): se rehace 1..n y sigue contando
+# trail reasignado por fuera: la secuencia queda invalidada (None) hasta el próximo reset, nunca 1..n
 r3 = bare_robot(); r3.trail = [[0.0, 0.0], [1.0, 0.0]]
 r3._fast_apply((2.0, 0.0, 0.0))
-check(r3.trail_seq == [1, 2, 3] and r3._trail_n == 3, r3.trail_seq)
+check(r3.trail_seq is None and len(r3.trail) == 3, r3.trail_seq)
+R.TRAIL_STORE_MAX, _old = 4, R.TRAIL_STORE_MAX
+for i in range(3, 10):
+    r3._fast_apply((i * 1.0, 0.0, 0.0))
+check(r3.trail_seq is None and len(r3.trail) <= 5, (r3.trail_seq, len(r3.trail)))   # thin con seq None
+R.TRAIL_STORE_MAX = _old
+r3._trail_reset(); r3._fast_apply((0.0, 0.0, 0.0))
+check(r3.trail_seq == [1], r3.trail_seq)                     # vuelve a ser fiable tras el reset
+# robot sin trail_seq (como robeye/legacy o RealRobot a medio construir): no se crea
+r4 = R.RealRobot.__new__(R.RealRobot)
+r4.trail = []; r4._trail_last = None; r4._trail_k = 1; r4._fast_n0 = 0; r4.fast_trail_step = 0.05
+r4._fast = F(); r4._fast_set_pose = lambda *a: None
+r4._fast_apply((0.0, 0.0, 0.0))
+check(getattr(r4, "trail_seq", None) is None and len(r4.trail) == 1)
 # transición docked -> cleaning en el robot real reinicia (mismo sitio que la traza)
 src = open(os.path.join(ROOT, "conga_core", "robot.py"), encoding="utf-8").read()
 check(src.count("self._trail_reset()") == 3, "3 reinicios: sin mapa, mapa nuevo, run nuevo")
@@ -95,10 +108,12 @@ def payload(m, tr, sq, **kw):
                             trail_seq=sq, **kw)
 
 m0 = mk_map([])
-e = json.loads(lt.build_payload(run=1, state="cleaning", t=2, map_id=3, m=m0, trail_m=[], base=set()))
+e = json.loads(lt.build_payload(run=1, state="cleaning", t=2, map_id=3, m=m0, trail_m=[], base=set(), trail_seq=[]))
 check(e["seq"] == 0 and e["tail"] == [] and e["trail_seq"] == [] and e["trail"] == [], e)
-e2 = json.loads(lt.build_payload(run=1, state="cleaning", t=2, map_id=3, m=None, trail_m=[], base=set()))
+e2 = json.loads(lt.build_payload(run=1, state="cleaning", t=2, map_id=3, m=None, trail_m=[], base=set(), trail_seq=[]))
 check(e2["seq"] == 0 and e2["tail"] == [] and e2["trail_seq"] == [], e2)
+e3 = json.loads(lt.build_payload(run=1, state="cleaning", t=2, map_id=3, m=m0, trail_m=[], base=set()))
+check(not {"seq", "tail", "trail_seq"} & set(e3), sorted(e3))     # sin trail_seq: sin campos
 
 R.TRAIL_STORE_MAX = 10000
 rb = bare_robot()
@@ -157,12 +172,53 @@ check(len(pc["trail"]) == len(pc["trail_seq"]) and pc["trail_seq"][-1] == pc["se
 check(pc["tail"] == pj["tail"], "la cola no se aclara")
 check(len(sc.encode()) <= cap or len(pc["trail"]) == 2, len(sc.encode()))
 
-# ---- 5. sin trail_seq (otros backends) o desalineada: 1..n ----
-pn = json.loads(payload(mreal, rb.trail[:100], None))
-check(pn["seq"] == 100 and pn["tail"][0][0] == 41 and pn["trail_seq"] == list(range(1, 101)), pn["seq"])
-pm = json.loads(payload(mreal, rb.trail[:100], rb.trail_seq[:50]))
-check(pm["seq"] == 100, pm["seq"])
+# ---- 5. sin trail_seq (robeye/legacy) o no fiable: se omiten los tres campos, resto igual ----
+NOSEQ = {"seq", "tail", "trail_seq"}
+base_keys = set(pj) - NOSEQ
+for bad in (None, rb.trail_seq[:50], list(reversed(rb.trail_seq[:100])), [0] + rb.trail_seq[1:100]):
+    pb = json.loads(payload(mreal, rb.trail[:100], bad))
+    check(set(pb) == base_keys and len(pb["trail"]) == 100, (sorted(pb), bad and bad[:3]))
 pk = json.loads(payload(mreal, rb.trail[:100], rb.trail_seq[:101]))    # append concurrente: sobra 1
-check(pk["seq"] == rb.trail_seq[99], pk["seq"])
+check(pk["seq"] == rb.trail_seq[99] and len(pk["trail_seq"]) == 100, pk["seq"])
+pc2 = json.loads(payload(mreal, rb.trail, None, cap=4000))             # tope sin seq: no falla
+check(not NOSEQ & set(pc2) and len(pc2["trail"]) < lt.TRAIL_MAX)
+
+# ---- 6. puente: lee robot.trail_seq; backend sin trail_seq -> sin campos ----
+os.environ["MQTT_HOST"] = "localhost"
+import tempfile, types
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+from backend.mock import MockRobot
+from backend.schedules import ScheduleStore
+from backend.mqtt_bridge import MqttBridge
+import backend.mqtt_bridge as MB
+class FC:
+    def __init__(self): self.pubs = []
+    def publish(self, topic, payload, retain=False): self.pubs.append((topic, payload))
+    def subscribe(self, s): pass
+def bridge(robot):
+    b = MqttBridge(robot, ScheduleStore(os.path.join(tempfile.mkdtemp(), "s.json")),
+                   lambda k, d=None: {"MQTT_HOST": "localhost", "ROBOT_DID": "1"}.get(k, d),
+                   lambda: 3, lambda: {})
+    b.client = FC(); b.live_trail_mqtt = True
+    return b
+def lives(b): return [json.loads(p) for t, p in b.client.pubs if t.endswith("/live")]
+clk = [1000.0]; MB.time = types.SimpleNamespace(time=lambda: clk[0])
+for has_seq in (True, False):
+    mk = MockRobot(); mk.state.online = True; mk.state.state = "docked"; mk.trail = []
+    if has_seq: mk.trail_seq = []
+    elif hasattr(mk, "trail_seq"): del mk.trail_seq
+    mk.map = mreal; b = bridge(mk)
+    b.publish_state()
+    mk.state.state = "cleaning"; b.publish_state()                 # run nuevo: payload vacío
+    mk.trail = rb.trail[:100]
+    if has_seq: mk.trail_seq = rb.trail_seq[:100]
+    clk[0] += 10; b.publish_live(force=True)
+    L = lives(b)
+    check(len(L) >= 2, len(L))
+    if has_seq:
+        check(L[0]["seq"] == 0 and L[0]["tail"] == [] and L[-1]["seq"] == rb.trail_seq[99]
+              and L[-1]["trail_seq"][-1] == rb.trail_seq[99], (L[0].get("seq"), L[-1].get("seq")))
+    else:
+        check(all(not NOSEQ & set(x) for x in L), [sorted(x) for x in L])
 
 print(f"OK {ok}")

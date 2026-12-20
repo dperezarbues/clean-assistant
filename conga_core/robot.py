@@ -676,16 +676,17 @@ class RealRobot:
         self._trail_k = 1
 
     def _trail_add(self, pt):
-        """Añade un punto con su nº de secuencia (contador de puntos añadidos en el run). Si alguien
-        reasignó `trail` por fuera (tests, otro backend), rehace la secuencia 1..n antes de seguir.
-        `trail_seq` se escribe antes que `trail` para que un lector concurrente que copie
-        `trail` y luego `trail_seq` nunca vea menos secuencias que puntos."""
+        """Añade un punto con su nº de secuencia (contador de puntos añadidos en el run). Si
+        `trail_seq` no cuadra con `trail` (alguien reasignó `trail` por fuera), la secuencia deja de
+        ser fiable: `trail_seq = None` hasta el próximo _trail_reset (nunca se inventan seqs; el
+        payload live omite entonces seq/tail/trail_seq). `trail_seq` se escribe antes que `trail`
+        para que un lector que copie `trail` y luego `trail_seq` nunca vea menos seqs que puntos."""
         seq = getattr(self, "trail_seq", None)
-        if seq is None or len(seq) != len(self.trail):
-            self.trail_seq = seq = list(range(1, len(self.trail) + 1))
-            self._trail_n = max(getattr(self, "_trail_n", 0), seq[-1] if seq else 0)
-        self._trail_n = getattr(self, "_trail_n", 0) + 1
-        seq.append(self._trail_n)
+        if seq is not None and len(seq) != len(self.trail):
+            self.trail_seq = seq = None
+        if seq is not None:
+            self._trail_n = getattr(self, "_trail_n", 0) + 1
+            seq.append(self._trail_n)
         self.trail.append(pt)
         self._trail_last = pt
 
@@ -694,7 +695,8 @@ class RealRobot:
         idx = list(range(0, len(self.trail), 2))
         if idx[-1] != len(self.trail) - 1:
             idx.append(len(self.trail) - 1)
-        self.trail_seq = [self.trail_seq[i] for i in idx]
+        seq = getattr(self, "trail_seq", None)
+        self.trail_seq = [seq[i] for i in idx] if seq is not None and len(seq) == len(self.trail) else None
         self.trail = [self.trail[i] for i in idx]
         self._trail_k *= 2
 
