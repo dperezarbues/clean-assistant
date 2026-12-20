@@ -42,13 +42,55 @@ def _date_for(mins: int, wd: int, now=None) -> datetime.date:
 
 
 def derive_exec(plan: dict) -> str:
-    """«ca» si algún paso lleva zonas/todo o hay más de un paso (lo ejecuta CA); si no «robot» (nativo)."""
+    """«ca» si el plan pide «hora exacta» (`on_time` true), si algún paso lleva zonas/todo o hay más
+    de un paso (lo ejecuta CA); si no «robot» (nativo). Sin `on_time` (planes guardados antes) =
+    comportamiento de siempre: el firmware nativo arranca ~5 min antes y reinicia a la hora."""
+    if plan.get("on_time") is True:
+        return "ca"
     steps = plan.get("steps") or []
     if len(steps) > 1:
         return "ca"
     if steps and (steps[0].get("target") or {}).get("type", "rooms") != "rooms":
         return "ca"
     return "robot"
+
+
+def _room_settings(r: dict) -> dict:
+    return {"fan": r.get("fan") or "Normal", "water": r.get("water") or "Medio",
+            "mop": r.get("mop") or "Estándar", "twice": bool(r.get("twice"))}
+
+
+def rooms_to_steps(plan: dict) -> list:
+    """Pasos equivalentes a `rooms` [{room,fan,water,mop,twice}] para que los ejecute el
+    secuenciador (los ajustes son POR PASO): habitaciones consecutivas con los mismos ajustes
+    comparten paso; si difieren, un paso por habitación, conservando el orden y los ajustes."""
+    steps = []
+    last = None
+    for r in plan.get("rooms") or []:
+        if r.get("room") is None:
+            continue
+        st = _room_settings(r)
+        if steps and st == last:
+            steps[-1]["target"]["rooms"].append(r["room"])
+            continue
+        last = st
+        mode = "vacuum" if st["water"] == "Off" and st["mop"] == "Off" else "both"
+        steps.append({"id": f"s{len(steps) + 1}", "target": {"type": "rooms", "rooms": [r["room"]]},
+                      "settings": {"mode": mode, **st}, "on_fail": "abort"})
+    return steps
+
+
+def apply_on_time(plan: dict) -> dict:
+    """Plan `on_time` creado en el editor simple (solo `rooms`): genera los pasos para el secuenciador
+    (marca `steps_from_rooms` para que el editor lo reabra en modo simple). No toca planes con pasos."""
+    if plan.get("on_time") is True and not plan.get("steps") and plan.get("rooms"):
+        steps = rooms_to_steps(plan)
+        if steps:
+            plan["steps"] = steps
+            plan["steps_from_rooms"] = True
+    elif not plan.get("on_time"):
+        plan.pop("steps_from_rooms", None)
+    return plan
 
 
 def is_native(plan: dict) -> bool:
@@ -95,6 +137,72 @@ def validate(plan: dict, now=None) -> list[str]:
             except ValueError:
                 errs.append("una vez: fecha no válida")
     return errs
+
+
+MISSED_GRACE_MIN = 15      # tras su hora un «una vez» sin ejecución registrada se da por perdido
+EARLY_MIN = 6              # el robot arranca ~5 min antes de la hora (pre-arranque del firmware)
+FINISHED = ("done", "missed")
+
+
+def once_ts(plan: dict):
+    """Epoch local de `date` + `time` de un plan «una vez» (None si falta alguno)."""
+    try:
+        d = datetime.date.fromisoformat(plan.get("date") or "")
+        hh, mm = (plan.get("time") or "").split(":")
+        return datetime.datetime(d.year, d.month, d.day, int(hh), int(mm)).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def is_finished(plan: dict) -> bool:
+    """«Una vez» ya consumido (hecho o perdido): se muestra en gris y no se vuelve a subir al robot."""
+    return bool(plan.get("once")) and (plan.get("last_run") or {}).get("status") in FINISHED
+
+
+def detect_once_done(plans: list, orders: list, now: float) -> list:
+    """[(plan_id, "done")] para los «una vez» nativos activos cuya orden del robot (mismo orderid)
+    ya está con enable 0 (el robot se desactiva solo al dispararla). Seguro con listas vacías o
+    parciales: sin la orden en la lista no hace nada. No marca si la hora del plan aún no ha
+    llegado (el usuario pudo reactivar/reprogramar y la lista del robot ir por detrás)."""
+    by_id = {int(o.get("orderid") or 0): o for o in (orders or []) if o.get("orderid")}
+    out = []
+    for p in plans:
+        if not p.get("once") or not p.get("enable", True) or p.get("last_run") or not is_native(p):
+            continue
+        o = by_id.get(int(cmd._order_id(p)))
+        if o is None or int(o.get("enable", 1) or 0) != 0:
+            continue
+        due = once_ts(p)
+        if due is None or now < due - EARLY_MIN * 60:
+            continue
+        out.append((p["id"], "done"))
+    return out
+
+
+def detect_once_missed(plans: list, now: float, busy_ids=()) -> list:
+    """[(plan_id, "missed")]: «una vez» activos, sin ejecución registrada, cuya fecha+hora (más
+    la gracia) ya pasó. No se reintentan (una limpieza que corre horas tarde rara vez se quiere)."""
+    out = []
+    for p in plans:
+        if not p.get("once") or not p.get("enable", True) or p.get("last_run") or p.get("id") in busy_ids:
+            continue
+        due = once_ts(p)
+        grace = max(MISSED_GRACE_MIN, int(p.get("late_grace_min") or 0))
+        if due is not None and now > due + grace * 60:
+            out.append((p["id"], "missed"))
+    return out
+
+
+def autoclean_ids(plans: list, days, now: float) -> list:
+    """ids de «una vez» terminados hace más de `days` días (0/None = nunca)."""
+    try:
+        days = int(days or 0)
+    except (TypeError, ValueError):
+        return []
+    if days <= 0:
+        return []
+    return [p["id"] for p in plans if is_finished(p)
+            and now - float((p.get("last_run") or {}).get("ts") or now) > days * 86400]
 
 
 def plan_from_order(order: dict, mapid) -> dict:
@@ -280,6 +388,9 @@ class ScheduleStore:
     # --- comandos para el robot ---
     def is_native(self, plan: dict) -> bool:
         return is_native(plan)
+
+    def is_finished(self, plan: dict) -> bool:
+        return is_finished(plan)
 
     def order_command(self, plan: dict, map_head_id: int, rooms_meta=None):
         # el horario se guarda en SU mapa (mapid del plan), no en el activo

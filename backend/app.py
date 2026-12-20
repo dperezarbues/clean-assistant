@@ -27,8 +27,11 @@ from conga_core.config import load_env, save_identity
 from backend.mock import MockRobot
 from backend.zones import ZoneStore
 from backend.schedules import (ScheduleStore, suggested_plans, plan_from_order, run_controls, app_order_name,
-                               normalize_once, validate as validate_plan_schedule, derive_exec)
+                               normalize_once, validate as validate_plan_schedule, derive_exec,
+                               detect_once_done, detect_once_missed, autoclean_ids)
 from backend import steps as seq_steps
+from backend.schedules import apply_on_time
+from backend.room_defaults import RoomDefaults
 from backend.sequencer import Sequencer, FileStore as SeqFileStore
 from backend.maps import MapStore
 from backend.history import HistoryStore, sequence_session
@@ -147,6 +150,7 @@ else:
 clients: set[WebSocket] = set()
 zones = ZoneStore(_data("zones.json"))       # zonas de Clean Assistant (persistentes)
 schedules = ScheduleStore(_data("schedules.json"))   # horarios (persistentes)
+room_defaults = RoomDefaults(_data("room_defaults.json"))   # ajustes recordados por habitación
 schedules.project_type = lambda: getattr(getattr(robot, "cfg", None), "project_type", None)
 if hasattr(robot, "rooms_meta"):
     robot.rooms_meta = lambda: _rooms_meta()
@@ -285,12 +289,20 @@ def _ui_trail() -> list:
 
 
 _ui_prefs = {"ai_objects_mqtt": False, "map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True, "robot_notices": False,
-             "resend_before_clean": False, "lang": "es"}
+             "resend_before_clean": False, "lang": "es", "once_autoclean_days": 0}
 _ui_prefs.update(spots_enabled=True, spots_zone_action=False)   # puntos aprendidos (notes/27)
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
 # encima de 30 s (el valor por defecto de siempre) deja de sentirse "en vivo".
 MAP_LIVE_INTERVAL_MIN, MAP_LIVE_INTERVAL_MAX = 5, 30
+
+
+def _clamp_autoclean(v):
+    """Días tras los que se borran los «una vez» terminados (0 = nunca)."""
+    try:
+        return max(0, min(365, int(v)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _clamp_map_interval(v):
@@ -339,6 +351,7 @@ def _load_prefs():
     _ui_prefs["spots_enabled"] = bool(p.get("spots_enabled", True))
     _ui_prefs["spots_zone_action"] = bool(p.get("spots_zone_action", False))
     _ui_prefs["lang"] = p.get("lang") if p.get("lang") in VALID_LANGS else "es"
+    _ui_prefs["once_autoclean_days"] = _clamp_autoclean(p.get("once_autoclean_days", 0))
     cp = p.get("clean_prefs")
     if isinstance(cp, dict):
         for k in _CLEAN_PREF_KEYS:
@@ -363,6 +376,7 @@ def _save_prefs():
                        "spots_enabled": _ui_prefs["spots_enabled"],
                        "spots_zone_action": _ui_prefs["spots_zone_action"],
                        "lang": _ui_prefs["lang"],
+                       "once_autoclean_days": _ui_prefs["once_autoclean_days"],
                        "clean_prefs": {k: mqtt.prefs.get(k) for k in _CLEAN_PREF_KEYS}}, f)
     except Exception:
         pass
@@ -889,6 +903,56 @@ def _consume_plan(event):
         _spawn(broadcast_schedules())
 
 
+def _remove_plan(p: dict, only_if_on_robot: bool = False):
+    """Borra un horario ya sacado del almacén: orden del robot (nativos), secuencia en curso, HA."""
+    if schedules.is_native(p):
+        oid = cmd._order_id(p)
+        on_robot = any(int(o.get("orderid") or 0) == int(oid) for o in (getattr(robot, "orders", []) or []))
+        if on_robot or not only_if_on_robot:
+            robot.command(schedules.delete_command(p))
+    if sq.active and sq.run.get("plan_id") == p["id"]:
+        sq.user_event("cancel")               # borrar el horario en plena ejecución la cancela
+        _seq_sync()
+    mqtt.forget_schedule(p["id"])   # retira el switch y el botón "Ejecutar" del horario en HA
+
+
+def _once_housekeeping(check_done: bool = True) -> bool:
+    """Ciclo de vida de los «una vez»: marca hechos (orden del robot con enable 0), perdidos (fecha
+    pasada sin ejecución; sin reintento) y borra los terminados según `once_autoclean_days`.
+    Devuelve True si algo cambió. Tolera listas de órdenes vacías o parciales."""
+    now = time.time()
+    changed = False
+    orders = list(getattr(robot, "orders", []) or [])
+    if check_done and orders:
+        for pid, st in detect_once_done(schedules.plans, orders, now):
+            print(f"[horarios] «una vez» {pid} ya ejecutado por el robot (orden desactivada)")
+            schedules.mark_run(pid, st, now)
+            changed = True
+    busy = {sq.run.get("plan_id")} if sq.active else set()
+    # un nativo solo se da por perdido si ya hemos recibido las órdenes del robot (si no, no sabemos)
+    cand = [p for p in schedules.plans if not schedules.is_native(p) or orders]
+    for pid, st in detect_once_missed(cand, now, busy):
+        p = next(x for x in schedules.plans if x["id"] == pid)
+        print(f"[horarios] «una vez» {pid} perdido: su hora pasó sin ejecutarse (no se reintenta)")
+        schedules.mark_run(pid, st, now)
+        if schedules.is_native(p):
+            robot.command(schedules.delete_command(p))   # el robot lo repetiría la semana que viene
+        changed = True
+    for pid in autoclean_ids(schedules.plans, _ui_prefs.get("once_autoclean_days"), now):
+        p = schedules.delete(pid)
+        if p:
+            _remove_plan(p, only_if_on_robot=True)
+            changed = True
+    if changed:
+        for p in schedules.plans:
+            if p.get("once"):
+                try:
+                    mqtt.reflect_schedule(p)
+                except Exception:
+                    pass
+    return changed
+
+
 def _seq_snapshot() -> dict:
     snap = sq.snapshot()
     if not snap.get("error") and _seq_notice["msg"] and _seq_notice["run"] == (sq.run or {}).get("run_id"):
@@ -1215,6 +1279,9 @@ async def broadcast_link():
             clients.discard(ws)
 
 
+_once_hk = {"ts": 0.0}
+
+
 async def _loop():
     while True:
         await asyncio.sleep(2)
@@ -1227,6 +1294,10 @@ async def _loop():
         try:
             sq.check_schedules(_ca_plans())    # horarios que lanza CA (exec ca; todos con CA_SCHEDULES)
             sq.tick()                          # avanza la secuencia en curso (si hay)
+            if time.time() - _once_hk["ts"] > 30:      # «una vez» perdidos / autolimpieza
+                _once_hk["ts"] = time.time()
+                if _once_housekeeping(check_done=False):
+                    await broadcast_schedules()
             _seq_sync()
         except Exception as e:
             print(f"[secuencia] error en el ciclo: {e}")
@@ -1436,7 +1507,12 @@ async def lifespan(app: FastAPI):
         # sincroniza CA <-> robot (importa los del robot que falten, sube los de CA que falten).
         # Legacy: los del robot solo se MUESTRAN; los ejecuta el propio robot y, si se importaran,
         # Clean Assistant los lanzaría también (_run_due_schedules_legacy) -> doble limpieza.
-        if not CA_SCHEDULES and _reconcile_schedules():
+        ch = False
+        try:
+            ch = _once_housekeeping()              # «una vez» hechos / perdidos / autolimpieza
+        except Exception as e:
+            print(f"[horarios] error en el ciclo «una vez»: {e}")
+        if (not CA_SCHEDULES and _reconcile_schedules()) or ch:
             asyncio.run_coroutine_threadsafe(broadcast_schedules(), loop)
     robot.on_orders = on_orders
     robot.on_provision = on_provision
@@ -1500,7 +1576,8 @@ def get_info():
             "map_image_interval": mqtt.map_image_live_s,
             "live_trail_mqtt": mqtt.live_trail_mqtt,
             "resend_before_clean": _ui_prefs["resend_before_clean"],
-            "lang": _ui_prefs["lang"]}
+            "lang": _ui_prefs["lang"],
+            "once_autoclean_days": _ui_prefs["once_autoclean_days"]}
 
 
 def _supervisor_get(path: str):
@@ -1702,6 +1779,13 @@ async def post_command(payload: dict):
         _seq_sync()
     if action in ("start", "clean_rooms", "clean_all"):
         _resend_zones_and_prefs()
+    if action == "clean_rooms":      # limpieza manual: lo enviado (ajustes globales) queda como lo último de esas habitaciones
+        try:
+            st = _global_clean_prefs()
+            st["twice"] = bool(payload.get("twice", st["twice"]))
+            room_defaults.update(_active_map(), {r: st for r in payload.get("rooms") or []})
+        except Exception:
+            pass
     result = robot.command(control)
     if isinstance(result, dict) and result.get("unsupported"):
         # el robot no admite este comando: no se refleja como si se hubiera aplicado (ni en el
@@ -1941,6 +2025,16 @@ async def set_resend_before_clean(payload: dict):
     _ui_prefs["resend_before_clean"] = bool(payload.get("value"))
     _save_prefs()
     return {"ok": True, "resend_before_clean": _ui_prefs["resend_before_clean"]}
+
+
+@app.post("/api/prefs/once_autoclean_days")
+async def set_once_autoclean_days(payload: dict):
+    """Días tras los que se borran solos los horarios «una vez» ya ejecutados (0 = nunca, por defecto)."""
+    _ui_prefs["once_autoclean_days"] = _clamp_autoclean(payload.get("value"))
+    _save_prefs()
+    if _once_housekeeping(check_done=False):
+        await broadcast_schedules()
+    return {"ok": True, "once_autoclean_days": _ui_prefs["once_autoclean_days"]}
 
 
 @app.post("/api/prefs/lang")
@@ -2323,7 +2417,7 @@ def _reconcile_schedules() -> bool:
             schedules.upsert(plan_from_order(o, mid))
             changed = True
     for p in plans:                                   # CA -> robot (subir los que falten)
-        if not schedules.is_native(p):
+        if not schedules.is_native(p) or schedules.is_finished(p):
             continue                                  # exec ca (zonas / varios pasos) o rutina sin hora: no va al robot
         if _plan_key(p) not in okeys and cmd._order_id(p) not in oids:
             robot.command(schedules.order_command(p, mid, _rooms_meta()))
@@ -2584,13 +2678,63 @@ def _plan_rooms_zones():
     return (rooms or None), zs
 
 
+def _remember_plan_rooms(plan: dict):
+    """Guarda como ajustes recordados los de cada habitación del plan (o de sus pasos de habitaciones)."""
+    mid = plan.get("mapid") or _active_map()
+    items = {}
+    for st in plan.get("steps") or []:
+        tg = st.get("target") or {}
+        if tg.get("type") == "rooms":
+            se = seq_steps.resolve_settings(st.get("settings"))
+            for r in tg.get("rooms") or []:
+                items[r] = {k: se[k] for k in ("fan", "water", "mop", "twice")}
+    for r in plan.get("rooms") or []:     # al final: manda lo que el usuario puso en cada habitación
+        if r.get("room") is not None:
+            items[r["room"]] = {k: r.get(k) for k in ("fan", "water", "mop", "twice") if k in r}
+    room_defaults.update(mid, items)
+
+
+def _global_clean_prefs() -> dict:
+    p = mqtt.prefs
+    return {"fan": p.get("fan"), "water": p.get("water"), "mop": p.get("mop"), "twice": bool(p.get("twice"))}
+
+
+@app.get("/api/room_defaults")
+def get_room_defaults():
+    """Ajustes recordados por habitación del mapa activo + los globales (valor para una habitación nunca usada)."""
+    return {"ok": True, "mapid": _active_map(), "rooms": room_defaults.get(_active_map()),
+            "global": _global_clean_prefs()}
+
+
+@app.post("/api/room_defaults")
+async def set_room_defaults(payload: dict):
+    """{rooms: {id: {fan, water, mop, twice}}} (o {room, fan, ...} para una sola)."""
+    items = payload.get("rooms")
+    if items is None and payload.get("room") is not None:
+        items = {payload["room"]: payload}
+    if not isinstance(items, dict):
+        return {"ok": False, "error": "rooms: formato inválido"}
+    room_defaults.update(_active_map(), items)
+    return {"ok": True, "mapid": _active_map(), "rooms": room_defaults.get(_active_map()),
+            "global": _global_clean_prefs()}
+
+
 @app.post("/api/schedules/save")
 async def schedule_save(payload: dict):
     plan = payload.get("plan") or payload
     plan.setdefault("mapid", _active_map())      # el horario pertenece al mapa activo
+    if "on_time" not in plan and not plan.get("id") and not plan.get("orderid"):
+        plan["on_time"] = True                   # plan NUEVO (sin id ni orden del robot): «hora exacta» por defecto
+    elif "on_time" not in plan:                  # guardado antes / del robot: conserva lo suyo (nativo si no lo tenía)
+        old_ = next((x for x in schedules.plans if x.get("id") == plan.get("id")), None)
+        if old_ and "on_time" in old_:
+            plan["on_time"] = old_["on_time"]
+    if "on_time" in plan:
+        plan["on_time"] = bool(plan["on_time"])
     if plan.get("steps") is not None and not isinstance(plan["steps"], list):
         return _plan_error("steps: formato inválido")
     normalize_once(plan)                          # «una vez»: fija date y days
+    apply_on_time(plan)                           # on_time desde el editor simple: rooms -> pasos del secuenciador
     errs = validate_plan_schedule(plan)
     rooms, zs = _plan_rooms_zones()
     errs += seq_steps.validate_plan(plan, rooms, zs)
@@ -2598,7 +2742,15 @@ async def schedule_save(payload: dict):
         return _plan_error("; ".join(errs))
     old = next((x for x in schedules.plans if x.get("id") == plan.get("id")), None) if plan.get("id") else None
     was_native = bool(old) and schedules.is_native(old)
+    if old and schedules.is_finished(old):          # «Reprogramar» un «una vez» terminado: vuelve a armarse
+        if (plan.get("date"), plan.get("time")) != (old.get("date"), old.get("time")):
+            plan.pop("last_run", None)
+            plan["enable"] = True
+        else:
+            plan["last_run"] = old["last_run"]      # editar sin cambiar fecha/hora no lo rearma
+            plan["enable"] = False
     p = schedules.upsert(plan)                    # calcula `exec`
+    _remember_plan_rooms(p)
     if was_native and not schedules.is_native(p):
         robot.command(schedules.delete_command(old))      # nativo -> CA: fuera del robot (si no, correría dos veces)
     if schedules.is_native(p):
@@ -2610,6 +2762,9 @@ async def schedule_save(payload: dict):
 
 @app.post("/api/schedules/toggle")
 async def schedule_toggle(payload: dict):
+    cur = next((x for x in schedules.plans if x.get("id") == payload.get("id")), None)
+    if cur and schedules.is_finished(cur) and payload.get("enable", True):
+        return _plan_error("este «una vez» ya se ejecutó: reprográmalo")
     p = schedules.toggle(payload["id"], payload.get("enable", True))
     if p:
         if schedules.is_native(p):                # los de CA no se suben al robot: solo cambia su `enable`
@@ -2623,14 +2778,22 @@ async def schedule_toggle(payload: dict):
 async def schedule_delete(payload: dict):
     p = schedules.delete(payload["id"])
     if p:
-        if schedules.is_native(p):
-            robot.command(schedules.delete_command(p))
-        if sq.active and sq.run.get("plan_id") == p["id"]:
-            sq.user_event("cancel")               # borrar el horario en plena ejecución la cancela
-            _seq_sync()
-        mqtt.forget_schedule(p["id"])   # retira el switch y el botón "Ejecutar" del horario en HA
+        _remove_plan(p)
     await broadcast_schedules()
     return {"ok": True, "schedules": schedules.for_map(_active_map())}
+
+
+@app.post("/api/schedules/clear_done")
+async def schedule_clear_done():
+    """Borra todos los horarios «una vez» ya terminados (hechos o perdidos) del mapa activo. Los
+    nativos también se borran del robot si su orden sigue allí."""
+    ids = [p["id"] for p in schedules.for_map(_active_map()) if schedules.is_finished(p)]
+    for pid in ids:
+        p = schedules.delete(pid)
+        if p:
+            _remove_plan(p, only_if_on_robot=True)
+    await broadcast_schedules()
+    return {"ok": True, "removed": len(ids), "schedules": schedules.for_map(_active_map())}
 
 
 @app.post("/api/schedules/run")
@@ -2686,6 +2849,8 @@ async def sequence_run(payload: dict):
     if why:
         return {"ok": False, "error": why}
     res = sq.start(steps, payload.get("name") or "Secuencia rápida", "manual")
+    if res.get("ok"):
+        _remember_plan_rooms({"steps": steps})
     _seq_sync()
     return res
 

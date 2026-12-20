@@ -306,6 +306,7 @@
   /* horarios: insignias, pasos y banner de secuencia */
   .sbadges{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 0}
   .sbadge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--inset);color:var(--muted)}
+  .sched.done{opacity:.55;filter:grayscale(.6)}
   .sbadge.ca{background:var(--accent-soft);color:var(--accent-ink)}
   .sbadge.bad{color:var(--critical)}
   .ssteps{font-size:12.5px;color:var(--muted);margin:9px 0 0;line-height:1.5}
@@ -496,7 +497,7 @@
       <div class="tabpane" data-pane="horarios">
         <p class="hint">El robot limpia solo a la hora y días elegidos, con el modo de cada habitación.</p>
         <div id="schedList"></div>
-        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button><button class="btn ghost" id="quickSeq">Secuencia rápida</button></div>
+        <div class="btnrow" id="schedListBtns"><button class="btn ghost" id="newSched">+ Nuevo horario</button><button class="btn ghost" id="quickSeq">Secuencia rápida</button><button class="btn ghost" id="clearDone" style="display:none">Limpiar completados</button></div>
 
         <div id="suggestedWrap" style="display:none">
           <div class="phead" style="margin-top:18px">Planes sugeridos</div>
@@ -511,6 +512,8 @@
           <div class="field"><div class="rmx2" style="margin:0"><span>Solo una vez</span><button class="toggle" id="sOnce" aria-pressed="false"></button></div></div>
           <div class="field" id="sDateRow" style="display:none"><label>Día</label><select id="sDate" class="tinput"></select><p class="hint" id="sDateHint" style="margin:6px 0 0"></p></div>
           <div class="field" id="sDaysRow"><label>Días</label><div class="days edit" id="sDays"></div></div>
+          <div class="field" id="sOnTimeRow"><div class="rmx2" style="margin:0"><span>Empezar a la hora exacta (la ejecuta Clean Assistant)</span><button class="toggle" id="sOnTime" aria-pressed="true"></button></div>
+            <p class="hint" id="sOnTimeHint" style="margin:6px 0 0">Los horarios que ejecuta el propio robot empiezan unos 5 min antes de la hora y limpian dos veces. Los que ejecuta Clean Assistant empiezan a la hora exacta, pero necesitan que Clean Assistant esté en marcha (se admiten hasta 10 min de retraso). Si las habitaciones tienen ajustes distintos, se ejecutan como un paso por habitación.</p></div>
           <p class="hint" id="sNoTimeHint" style="display:none">Sin hora: es una rutina que lanzas a mano o desde Home Assistant.</p>
           <div id="sSimple">
             <div class="field"><label>Habitaciones</label><div class="rooms" id="sRooms"></div></div>
@@ -608,6 +611,7 @@
         <div class="row onlylegacy"><div class="rt"><div class="t">Mapa persistente</div><div class="d">El robot guarda el mapa y lo reutiliza en cada limpieza</div></div><button class="toggle" id="persistTog"></button></div>
         <div class="row norobeye notuya"><div class="rt"><div class="t">Actualizaciones automáticas</div><div class="d">Recomendado desactivar en local</div></div><button class="toggle" id="otaTog"></button></div>
         <div class="row notuya"><div class="rt"><div class="t">Reenviar zonas y ajustes antes de limpiar</div><div class="d">Si el robot arranca "en frío" y a veces ignora zonas prohibidas o la potencia/agua/mopa guardadas, activa esto para reenviárselas justo antes de cada limpieza. Sustituye las zonas del robot por las de Clean Assistant (las creadas en la app oficial se perderían)</div></div><button class="toggle" id="resendCleanTog"></button></div>
+        <div class="row notuya"><div class="rt"><div class="t">Borrar solos los «una vez» ya ejecutados</div><div class="d">Días que esperar tras ejecutarse (0 = nunca borrar solos).</div></div><input type="number" id="onceAutoclean" min="0" max="365" step="1" value="0" style="width:64px"></div>
         <div class="phead norobeye">Base</div>
         <div class="field norobeye notuya"><label>Tipo de base</label><div class="seg" data-cmd="base_type"><button data-v="Base de carga">Base de carga</button><button data-v="Colector automático" aria-pressed="true">Colector automático</button></div></div>
         <div class="field norobeye notuya"><label>Frecuencia de vaciado</label>
@@ -918,12 +922,22 @@
   "Rutina":{en:"Routine",pt:"Rotina",fr:"Routine",pl:"Rutyna",de:"Routine",it:"Routine",nl:"Routine",ca:"Rutina"},
   "1 vez":{en:"Once",pt:"1 vez",fr:"1 fois",pl:"Raz",de:"Einmal",it:"1 volta",nl:"Eenmalig",ca:"1 vegada"},
   "Reprogramar":{en:"Reschedule",pt:"Reprogramar",fr:"Reprogrammer",pl:"Zaplanuj ponownie",de:"Neu planen",it:"Riprogramma",nl:"Opnieuw plannen",ca:"Reprograma"},
+  "Hecha":{en:"Done",pt:"Concluída",fr:"Faite",pl:"Wykonany",de:"Erledigt",it:"Eseguita",nl:"Uitgevoerd",ca:"Feta"},
+  "Perdida":{en:"Missed",pt:"Perdida",fr:"Manquée",pl:"Pominięty",de:"Verpasst",it:"Persa",nl:"Gemist",ca:"Perduda"},
+  "Limpiar completados":{en:"Clear completed",pt:"Limpar concluídos",fr:"Effacer les terminés",pl:"Wyczyść wykonane",de:"Erledigte entfernen",it:"Pulisci completati",nl:"Voltooide wissen",ca:"Neteja completats"},
+  "¿Borrar los {n} horarios «una vez» ya ejecutados?":{en:"Delete the {n} one-time schedules that already ran?",pt:"Eliminar os {n} horários «uma vez» já executados?",fr:"Supprimer les {n} horaires « une fois » déjà exécutés ?",pl:"Usunąć {n} wykonanych harmonogramów jednorazowych?",de:"Die {n} bereits ausgeführten Einmal-Zeitpläne löschen?",it:"Eliminare le {n} programmazioni «una volta» già eseguite?",nl:"De {n} al uitgevoerde eenmalige schema's verwijderen?",ca:"Esborrar els {n} horaris «una vegada» ja executats?"},
+  "Borrar solos los «una vez» ya ejecutados":{en:"Auto-delete one-time schedules that already ran",pt:"Eliminar sozinhos os «uma vez» já executados",fr:"Supprimer seuls les « une fois » déjà exécutés",pl:"Automatycznie usuwaj wykonane harmonogramy jednorazowe",de:"Ausgeführte Einmal-Zeitpläne automatisch löschen",it:"Elimina da sole le programmazioni «una volta» già eseguite",nl:"Uitgevoerde eenmalige schema's automatisch verwijderen",ca:"Esborrar sols els «una vegada» ja executats"},
+  "Días que esperar tras ejecutarse (0 = nunca borrar solos).":{en:"Days to wait after they ran (0 = never auto-delete).",pt:"Dias a esperar após executarem (0 = nunca eliminar sozinhos).",fr:"Jours d’attente après exécution (0 = ne jamais supprimer seuls).",pl:"Dni oczekiwania po wykonaniu (0 = nigdy nie usuwaj automatycznie).",de:"Tage Wartezeit nach der Ausführung (0 = nie automatisch löschen).",it:"Giorni di attesa dopo l'esecuzione (0 = non eliminare mai da sole).",nl:"Dagen wachten na uitvoering (0 = nooit automatisch verwijderen).",ca:"Dies d'espera després d'executar-se (0 = no esborrar mai sols)."},
   "Hecho":{en:"Done",pt:"Concluído",fr:"Terminé",pl:"Gotowe",de:"Erledigt",it:"Fatto",nl:"Klaar",ca:"Fet"},
   "Abortado":{en:"Aborted",pt:"Abortado",fr:"Annulé",pl:"Przerwano",de:"Abgebrochen",it:"Interrotto",nl:"Afgebroken",ca:"Avortat"},
   "Perdido":{en:"Missed",pt:"Perdido",fr:"Manqué",pl:"Pominięto",de:"Verpasst",it:"Perso",nl:"Gemist",ca:"Perdut"},
   "Fallido":{en:"Failed",pt:"Falhou",fr:"Échec",pl:"Niepowodzenie",de:"Fehlgeschlagen",it:"Fallito",nl:"Mislukt",ca:"Fallit"},
   "Parcial":{en:"Partial",pt:"Parcial",fr:"Partiel",pl:"Częściowo",de:"Teilweise",it:"Parziale",nl:"Gedeeltelijk",ca:"Parcial"},
   "Último: {status}":{en:"Last: {status}",pt:"Último: {status}",fr:"Dernier : {status}",pl:"Ostatnio: {status}",de:"Zuletzt: {status}",it:"Ultimo: {status}",nl:"Laatste: {status}",ca:"Últim: {status}"},
+  "Empezar a la hora exacta (la ejecuta Clean Assistant)":{en:"Start exactly on time (run by Clean Assistant)",pt:"Começar à hora exata (executado pelo Clean Assistant)",fr:"Démarrer à l’heure exacte (exécuté par Clean Assistant)",pl:"Start dokładnie o czasie (uruchamia Clean Assistant)",de:"Genau zur Uhrzeit starten (von Clean Assistant ausgeführt)",it:"Parti esattamente all’ora (eseguito da Clean Assistant)",nl:"Precies op tijd starten (uitgevoerd door Clean Assistant)",ca:"Començar a l’hora exacta (l’executa Clean Assistant)"},
+  "Los horarios que ejecuta el propio robot empiezan unos 5 min antes de la hora y limpian dos veces. Los que ejecuta Clean Assistant empiezan a la hora exacta, pero necesitan que Clean Assistant esté en marcha (se admiten hasta 10 min de retraso). Si las habitaciones tienen ajustes distintos, se ejecutan como un paso por habitación.":{en:"Schedules run by the robot itself start about 5 min early and clean twice. Those run by Clean Assistant start exactly on time, but need Clean Assistant to be running (up to 10 min late start is allowed). If rooms have different settings, they run as one step per room.",pt:"Os horários executados pelo próprio robô começam cerca de 5 min antes e limpam duas vezes. Os executados pelo Clean Assistant começam à hora exata, mas precisam que o Clean Assistant esteja ativo (admite-se até 10 min de atraso). Se as divisões tiverem definições diferentes, são executadas como um passo por divisão.",fr:"Les programmes exécutés par le robot lui-même démarrent environ 5 min plus tôt et nettoient deux fois. Ceux exécutés par Clean Assistant démarrent à l’heure exacte, mais nécessitent que Clean Assistant soit actif (jusqu’à 10 min de retard admis). Si les pièces ont des réglages différents, elles s’exécutent en une étape par pièce.",pl:"Harmonogramy uruchamiane przez samego robota startują ok. 5 min wcześniej i sprzątają dwa razy. Te uruchamiane przez Clean Assistant startują dokładnie o czasie, ale wymagają działającego Clean Assistant (dopuszczalne spóźnienie do 10 min). Jeśli pomieszczenia mają różne ustawienia, wykonują się jako jeden krok na pomieszczenie.",de:"Vom Roboter selbst ausgeführte Zeitpläne starten etwa 5 Min. zu früh und reinigen zweimal. Von Clean Assistant ausgeführte starten genau zur Uhrzeit, setzen aber voraus, dass Clean Assistant läuft (bis zu 10 Min. verspäteter Start erlaubt). Haben Räume unterschiedliche Einstellungen, laufen sie als ein Schritt pro Raum.",it:"I programmi eseguiti dal robot stesso partono circa 5 min prima e puliscono due volte. Quelli eseguiti da Clean Assistant partono esattamente all’ora, ma richiedono che Clean Assistant sia in funzione (ammessi fino a 10 min di ritardo). Se le stanze hanno impostazioni diverse, vengono eseguite come un passo per stanza.",nl:"Schema's die de robot zelf uitvoert starten ongeveer 5 min te vroeg en reinigen twee keer. Schema's die Clean Assistant uitvoert starten precies op tijd, maar Clean Assistant moet dan draaien (tot 10 min late start toegestaan). Hebben kamers verschillende instellingen, dan worden ze uitgevoerd als één stap per kamer.",ca:"Els horaris que executa el mateix robot comencen uns 5 min abans i netegen dues vegades. Els que executa Clean Assistant comencen a l’hora exacta, però necessiten que Clean Assistant estigui en marxa (s’admeten fins a 10 min de retard). Si les habitacions tenen ajustos diferents, s’executen com un pas per habitació."},
+  "Aplicar estos ajustes a todas las habitaciones seleccionadas":{en:"Apply these settings to all selected rooms",pt:"Aplicar estas definições a todas as divisões selecionadas",fr:"Appliquer ces réglages à toutes les pièces sélectionnées",pl:"Zastosuj te ustawienia do wszystkich wybranych pomieszczeń",de:"Diese Einstellungen auf alle ausgewählten Räume anwenden",it:"Applica queste impostazioni a tutte le stanze selezionate",nl:"Deze instellingen toepassen op alle geselecteerde kamers",ca:"Aplica aquests ajustos a totes les habitacions seleccionades"},
+  "hora exacta":{en:"on time",pt:"hora exata",fr:"heure exacte",pl:"dokładnie o czasie",de:"auf die Minute",it:"ora esatta",nl:"op tijd",ca:"hora exacta"},
   "Lo ejecuta Clean Assistant":{en:"Run by Clean Assistant",pt:"Executado pelo Clean Assistant",fr:"Exécuté par Clean Assistant",pl:"Uruchamiane przez Clean Assistant",de:"Von Clean Assistant ausgeführt",it:"Eseguito da Clean Assistant",nl:"Uitgevoerd door Clean Assistant",ca:"L’executa Clean Assistant"},
   "Secuencia en curso":{en:"Sequence running",pt:"Sequência em curso",fr:"Séquence en cours",pl:"Sekwencja w toku",de:"Sequenz läuft",it:"Sequenza in corso",nl:"Reeks bezig",ca:"Seqüència en curs"},
   "Secuencia terminada":{en:"Sequence finished",pt:"Sequência concluída",fr:"Séquence terminée",pl:"Sekwencja zakończona",de:"Sequenz beendet",it:"Sequenza terminata",nl:"Reeks afgerond",ca:"Seqüència acabada"},
@@ -1628,6 +1642,9 @@
   wireToggle('persistTog',function(on){api('persistent_map',{value:on});});
   // imagen del mapa por MQTT: la base se publica siempre (solo al cambiar); esto añade robot + recorrido
   wireToggle('mapLiveTog',function(on){fetch(BASE+'api/prefs/map_image_live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:on})});});
+  (function(){ var oa=document.getElementById('onceAutoclean'); if(oa) oa.addEventListener('change',function(){
+    var v=Math.max(0,Math.min(365,parseInt(this.value,10)||0)); this.value=v;
+    fetch(BASE+'api/prefs/once_autoclean_days',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:v})}); }); })();
   wireToggle('resendCleanTog',function(on){fetch(BASE+'api/prefs/resend_before_clean',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:on})});});
   // intervalo del mapa en vivo (5-30 s): se intenta en cada pose que informa el robot, esto solo
   // acota cuán seguido se publica de verdad (ver publish_map_image() en mqtt_bridge.py)
@@ -2459,6 +2476,7 @@
 
   // ---- horarios (setOrder6090) ----
   var SCHEDULES=[], editingId=null, editorModes={}, editorSel=[];
+  var ROOM_DEFS={}, editorOnTime=true;   // ajustes recordados por habitación (api/room_defaults) / «hora exacta»
   var editorSteps=[], editorStepMode=false, editorOnce=false, editorDate='', editorQuick=false;   // pasos / una vez (ver notes/32)   // editorModes: modo {id:{...}}; editorSel: orden de limpieza
   var ROBOT_ORDERS=[];   // horarios REALES leídos del robot (getOrder6090)
   var LINKMODE='local';  // modo de enlace: local | cloud
@@ -2475,6 +2493,12 @@
   // madera suave/poca agua, azulejos fregado fuerte, suave normal.
   var FLOOR_DEF={4:{fan:'Turbo',water:'Off',mop:'Off'},3:{fan:'Eco',water:'Bajo',mop:'Estándar'},
                  2:{fan:'Turbo',water:'Alto',mop:'Potente'},1:{fan:'Normal',water:'Medio',mop:'Estándar'}};
+  function loadRoomDefs(){ fetch(BASE+'api/room_defaults').then(function(r){return r.json();}).then(function(d){ ROOM_DEFS=(d&&d.rooms)||{}; }).catch(function(){}); }
+  function roomDefaults(id){   // lo último usado en esa habitación; si nunca se usó, el valor por suelo
+    var r=ROOM_DEFS[id]; if(!r) return floorDefaults(id);
+    var f=floorDefaults(id);
+    return {fan:r.fan||f.fan,water:r.water||f.water,mop:r.mop||f.mop,twice:!!r.twice};
+  }
   function floorDefaults(id){
     var r=(ROOMS||[]).filter(function(x){return x.id===id;})[0];
     var d=FLOOR_DEF[(r&&r.material)||1]||FLOOR_DEF[1];
@@ -2499,8 +2523,11 @@
     return (tg.rooms||[]).map(roomName).join(', ');
   }
   function stepLabel(s){ return s.label||stepTargetText(s)||t('Paso {n}',{n:''}).trim(); }
+  function isDoneOnce(p){ var s=p.once&&p.last_run&&p.last_run.status; return s==='done'||s==='missed'; }
   function renderSchedules(){
     var el=document.getElementById('schedList'); if(!el)return; el.innerHTML='';
+    var nDone=SCHEDULES.filter(isDoneOnce).length, cdb=document.getElementById('clearDone');
+    if(cdb) cdb.style.display=nDone?'':'none';
     if(!SCHEDULES.length){ el.innerHTML='<p class="hint" style="opacity:.65">'+t('Aún no hay horarios.')+'</p>'; return; }
     SCHEDULES.forEach(function(p){
       var ca=(p.exec==='ca'), steps=p.steps||[], once=!!p.once, noTime=!p.time;
@@ -2509,22 +2536,25 @@
       var badges=[];
       if(once){ var dd=parseDate(p.date); badges.push('<span class="sbadge">'+t('1 vez')+(dd?' · '+pad2(dd.getDate())+'/'+pad2(dd.getMonth()+1):'')+'</span>'); }
       if(noTime) badges.push('<span class="sbadge">'+t('Rutina')+'</span>');
-      if(ca) badges.push('<span class="sbadge ca" title="'+t('Lo ejecuta Clean Assistant')+'">CA</span>');
+      if(ca) badges.push('<span class="sbadge ca" title="'+t('Lo ejecuta Clean Assistant')+(p.on_time?' · '+t('hora exacta'):'')+'">CA'+(p.on_time?' · '+t('hora exacta'):'')+'</span>');
       var lr=p.last_run&&p.last_run.status;
-      if(lr&&STAT_LBL[lr]) badges.push('<span class="sbadge'+((lr==='failed'||lr==='missed')?' bad':'')+'">'+t('Último: {status}',{status:t(STAT_LBL[lr])})+'</span>');
-      var card=document.createElement('div'); card.className='sched';
-      card.innerHTML='<div class="top"><span class="nm"></span>'+(noTime?'':'<span class="tm">'+esc(p.time||'')+'</span>')+'<button class="toggle sEn" style="margin-left:auto" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
+      var fin=once&&(lr==='done'||lr==='missed');            // «una vez» terminado: en gris, «Hecha»/«Perdida»
+      if(fin){ var when=''; try{ when=new Date(p.last_run.ts*1000).toLocaleString(CA_LANG,{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}); }catch(e){}
+        badges.push('<span class="sbadge'+(lr==='missed'?' bad':' ca')+'">'+t(lr==='done'?'Hecha':'Perdida')+(when?' · '+when:'')+'</span>'); }
+      else if(lr&&STAT_LBL[lr]) badges.push('<span class="sbadge'+((lr==='failed'||lr==='missed')?' bad':'')+'">'+t('Último: {status}',{status:t(STAT_LBL[lr])})+'</span>');
+      var card=document.createElement('div'); card.className='sched'+(fin?' done':'');
+      card.innerHTML='<div class="top"><span class="nm"></span>'+(noTime?'':'<span class="tm">'+esc(p.time||'')+'</span>')+'<button class="toggle sEn" style="margin-left:auto'+(fin?';display:none':'')+'" aria-pressed="'+(p.enable?'true':'false')+'"></button></div>'+
         (badges.length?'<div class="sbadges">'+badges.join('')+'</div>':'')+
         ((once||noTime)?'':'<div class="days">'+days+'</div>')+
         (steps.length>1||(ca&&steps.length)?'<div class="ssteps"></div>':'')+
         (rooms?'<div class="perroom">'+rooms+'</div>':'')+
-        '<div class="actions"><button class="btn ghost sRun">'+t('Ejecutar')+'</button><button class="btn ghost sEd">'+t('Editar')+'</button>'+
+        '<div class="actions">'+(fin?'':'<button class="btn ghost sRun">'+t('Ejecutar')+'</button><button class="btn ghost sEd">'+t('Editar')+'</button>')+
         (once&&(lr||!p.enable)?'<button class="btn ghost sRe">'+t('Reprogramar')+'</button>':'')+'<button class="btn ghost sDel">'+t('Borrar')+'</button></div>';
       card.querySelector('.nm').textContent=p.name||p.id;
       var ss=card.querySelector('.ssteps'); if(ss) ss.textContent=steps.map(function(s,i){return (i+1)+'. '+stepLabel(s);}).join(' → ');
       card.querySelector('.sEn').addEventListener('click',function(){ var on=this.getAttribute('aria-pressed')!=='true'; this.setAttribute('aria-pressed',on); toggleSched(p.id,on); });
-      card.querySelector('.sRun').addEventListener('click',function(){ runSched(p.id,this); });
-      card.querySelector('.sEd').addEventListener('click',function(){ openEditor(p); });
+      var rn=card.querySelector('.sRun'); if(rn) rn.addEventListener('click',function(){ runSched(p.id,this); });
+      var ed=card.querySelector('.sEd'); if(ed) ed.addEventListener('click',function(){ openEditor(p); });
       var re=card.querySelector('.sRe'); if(re) re.addEventListener('click',function(){ openEditor(p,true); });
       card.querySelector('.sDel').addEventListener('click',async function(){ if(await uiConfirm(t('¿Borrar el horario "{name}"?',{name:p.name||p.id}))) delSched(p.id); });
       el.appendChild(card);
@@ -2610,7 +2640,7 @@
       b.addEventListener('click',function(){
         var i=editorSel.indexOf(r.id);
         if(i>=0){ editorSel.splice(i,1); }
-        else { editorSel.push(r.id); if(!editorModes[r.id])editorModes[r.id]=floorDefaults(r.id); }  // orden de clic = orden de limpieza; config por suelo
+        else { editorSel.push(r.id); if(!editorModes[r.id])editorModes[r.id]=roomDefaults(r.id); }  // orden de clic = orden de limpieza; config por suelo
         b.classList.toggle('sel'); editorRenumber(); renderRoomModes();
       });
       el.appendChild(b);
@@ -2647,6 +2677,12 @@
       var tog=document.createElement('button'); tog.className='toggle'; tog.setAttribute('aria-pressed',mode.twice?'true':'false');
       tog.addEventListener('click',function(){ var on=tog.getAttribute('aria-pressed')!=='true'; tog.setAttribute('aria-pressed',on); mode.twice=on; });
       row.appendChild(tog); card.appendChild(row);
+      if(editorSel.length>1){
+        var ap=document.createElement('button'); ap.className='btn ghost'; ap.style.cssText='width:auto;padding:6px 12px;font-size:12px;margin-top:8px';
+        ap.textContent=t('Aplicar estos ajustes a todas las habitaciones seleccionadas');
+        ap.addEventListener('click',function(){ editorSel.forEach(function(o){ editorModes[o]=Object.assign({},mode); }); renderRoomModes(); });
+        card.appendChild(ap);
+      }
       host.appendChild(card);
     });
   }
@@ -2681,8 +2717,10 @@
     document.getElementById('sStepsWrap').style.display=editorStepMode?'':'none';
     document.getElementById('addStep').style.display='';
     document.getElementById('runQuick').style.display=editorStepMode?'':'none';
-    var ca=editorStepMode&&(editorSteps.length>1||editorSteps.some(function(s){return s.target.type==='zones';}));
-    document.getElementById('sCaHint').style.display=ca?'':'none';
+    var ca=editorStepMode&&(editorSteps.length>1||editorSteps.some(function(s){return s.target.type!=='rooms';}));
+    document.getElementById('sCaHint').style.display=(ca||(editorOnTime&&!!tm))?'':'none';
+    document.getElementById('sOnTime').setAttribute('aria-pressed',editorOnTime?'true':'false');
+    document.getElementById('sOnTimeRow').style.display=(editorQuick||ca||!tm)?'none':'';
     if(editorOnce)updateDateHint();
   }
   // ---- pasos ----
@@ -2785,12 +2823,15 @@
     document.getElementById('sTime').value=hasTime?(plan&&plan.time||'22:30'):'';
     buildEditorDays(plan?(plan.days||[]):['lun','mar','mie','jue','vie']);
     editorModes={}; editorSel=[]; editorSteps=[];
-    var useSteps=!!(plan&&plan.steps&&plan.steps.length&&(plan.exec==='ca'||!(plan.rooms||[]).length||plan.steps.length>1||plan.steps[0].target.type!=='rooms'))||!!quick;
+    editorOnTime=plan?(plan.on_time===true):true;   // planes guardados sin el campo = nativos como siempre
+    var simpleOk=!!(plan&&plan.steps&&plan.rooms&&plan.rooms.length&&(plan.steps_from_rooms||(plan.on_time&&plan.steps.length===1&&plan.steps[0].target.type==='rooms')));
+    var useSteps=!!(plan&&plan.steps&&plan.steps.length&&!simpleOk&&(plan.exec==='ca'||!(plan.rooms||[]).length||plan.steps.length>1||plan.steps[0].target.type!=='rooms'))||!!quick;
     editorStepMode=useSteps;
     if(useSteps&&plan) editorSteps=stepsFromPlan(plan);
     if(useSteps&&!editorSteps.length) editorSteps=[newStep()];
     if(plan&&!useSteps){ (plan.rooms||[]).forEach(function(r){ editorSel.push(r.room); editorModes[r.room]={fan:r.fan||'Normal',water:r.water||'Medio',mop:r.mop||'Estándar',twice:!!r.twice}; }); }
     editorOnce=!!(plan&&plan.once);
+    loadRoomDefs();
     buildDateSel(editorOnce&&!reschedule&&plan?plan.date:null);
     if(reschedule){ editorOnce=true; }
     buildEditorRooms();
@@ -2826,6 +2867,7 @@
     var days=Array.prototype.map.call(document.querySelectorAll('#sDays .day.on'),function(s){return s.dataset.day;});
     var p={name:document.getElementById('sName').value.trim()||t('Horario'),days:days,enable:true};
     if(tm)p.time=tm;
+    p.on_time=!!editorOnTime;
     if(editorOnce){ p.once=true; p.date=editorDate; var d=parseDate(editorDate); p.days=d?[WDK[d.getDay()]]:[]; }
     else p.once=false;
     if(editorStepMode){
@@ -2853,6 +2895,10 @@
     return '';
   }
   document.getElementById('newSched').addEventListener('click',function(){ openEditor(null); });
+  document.getElementById('clearDone').addEventListener('click',async function(){
+    var n=SCHEDULES.filter(isDoneOnce).length; if(!n) return;
+    if(!(await uiConfirm(t('¿Borrar los {n} horarios «una vez» ya ejecutados?',{n:n})))) return;
+    postJSON('api/schedules/clear_done').then(function(res){ SCHEDULES=(res&&res.schedules)||[]; renderSchedules(); loadSuggested(); }); });
   document.getElementById('quickSeq').addEventListener('click',function(){ openEditor(null,false,true); });
   document.getElementById('cancelSched').addEventListener('click',closeEditor);
   document.getElementById('addStep').addEventListener('click',function(){
@@ -2861,6 +2907,7 @@
   document.getElementById('sOnce').addEventListener('click',function(){
     editorOnce=!editorOnce; if(editorOnce)buildDateSel(editorDate); applyEditorLayout();
   });
+  document.getElementById('sOnTime').addEventListener('click',function(){ editorOnTime=!editorOnTime; applyEditorLayout(); });
   document.getElementById('sDate').addEventListener('change',function(){ editorDate=this.value; updateDateHint(); });
   document.getElementById('sTime').addEventListener('input',function(){ applyEditorLayout(); });
   document.getElementById('sTime').addEventListener('change',function(){ if(editorOnce)updateDateHint(); applyEditorLayout(); });
@@ -2955,6 +3002,7 @@
   fetch(BASE+'api/map').then(function(r){return r.json();}).then(applyMap);
   fetch(BASE+'api/zones').then(function(r){return r.json();}).then(function(d){ZONES=d.zones||[];renderZones();});
   fetch(BASE+'api/schedules').then(function(r){return r.json();}).then(function(d){SCHEDULES=d.schedules||[];renderSchedules();loadSuggested();});
+  loadRoomDefs();
   fetch(BASE+'api/robot/orders').then(function(r){return r.json();}).then(function(d){ROBOT_ORDERS=d.orders||[];renderRobotOrders();});
   // ---- registro de actividad (historial de limpiezas) ----
   var HISTORY=[], HIST_PAGE=0, HIST_PER_PAGE=10, HIST_PAGING=false;
@@ -3304,6 +3352,7 @@
     else if(info.backend==='legacy'){ var fb=document.getElementById('fanOffBtn'); if(fb){ fb.textContent=t('Máx');
       fb.parentNode.appendChild(fb); } }   // relabelled "Máx" reads better at the end, not first (review #18)
     var ml=document.getElementById('mapLiveTog'); if(ml) ml.setAttribute('aria-pressed',!!info.map_image_live);
+    var oa=document.getElementById('onceAutoclean'); if(oa&&document.activeElement!==oa) oa.value=info.once_autoclean_days||0;
     var rc=document.getElementById('resendCleanTog'); if(rc) rc.setAttribute('aria-pressed',!!info.resend_before_clean);
     var mli=document.getElementById('mapLiveInterval'),mliv=document.getElementById('mapLiveIntervalV');
     if(mli&&info.map_image_interval&&document.activeElement!==mli){ mli.value=info.map_image_interval; if(mliv)mliv.textContent=info.map_image_interval+' s'; }
