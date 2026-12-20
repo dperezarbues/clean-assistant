@@ -70,7 +70,7 @@ s = lt.build_payload(run=1766057274, state="cleaning", t=1766057294, map_id=1752
                      m=make_map(block(20, 20, 5, 2)), trail_m=tr, base=set())
 p = json.loads(s)
 check(set(p) == {"v", "run", "state", "t", "map", "frame", "bbox", "robot", "trail", "trail_n",
-                 "cleaned", "cleaned_cells"}, sorted(p))
+                 "cleaned", "cleaned_cells", "seq", "tail", "trail_seq"}, sorted(p))
 check(p["v"] == 1 and p["frame"] == "cells" and p["bbox"] == [X0, Y0, W, H] and p["trail_n"] == 25
       and len(p["trail"]) == 25 and p["robot"] == [10.0, 10.0, 0.5] and p["cleaned_cells"] == 10, p)
 check(set(p["cleaned"]) == {"ds", "w", "h", "runs"} and p["cleaned"]["ds"] == 1

@@ -826,9 +826,10 @@ class MqttBridge:
                 self._live_base = lt.cleaned_cells(m) if started else set()
                 self._live_final = False
                 force = True
-                trail = []                              # robot.py acaba de reiniciar la traza
+                trail, tseq = [], []                    # robot.py acaba de reiniciar la traza
             else:
                 trail = list(getattr(self.robot, "trail", None) or [])
+                tseq = list(getattr(self.robot, "trail_seq", None) or [])   # después de trail (ver robot._trail_add)
             if not new_run:
                 if self._live_run is None:
                     return
@@ -847,7 +848,7 @@ class MqttBridge:
             except Exception:
                 mid = None
             payload = lt.build_payload(run=self._live_run, state=st, t=int(now), map_id=mid,
-                                       m=m, trail_m=trail, base=self._live_base)
+                                       m=m, trail_m=trail, base=self._live_base, trail_seq=tseq)
         self._pub(f"conga/{self.node}/live", payload)
 
     def publish_battery(self):
