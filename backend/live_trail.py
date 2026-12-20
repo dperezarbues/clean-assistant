@@ -104,16 +104,20 @@ def thin_idx(n_pts: int, n: int) -> list:
     return thin(list(range(n_pts)), n)
 
 
-def seqs_for(trail_m, trail_seq) -> list:
-    """Secuencias paralelas a `trail_m`: las del robot si cuadran (misma longitud o una de más
-    al final por un append concurrente), si no 1..n (backends sin `trail_seq`)."""
+def seqs_for(trail_m, trail_seq):
+    """Secuencias paralelas a `trail_m`, o None si no son fiables: sin `trail_seq` (robeye/legacy
+    o secuencia invalidada), más cortas que la traza, o no estrictamente crecientes. Una de más al
+    final (append concurrente) se recorta. Nunca se inventan."""
+    if trail_seq is None:
+        return None
     n = len(trail_m or [])
-    sq = list(trail_seq or [])
-    if len(sq) >= n and n:
-        sq = sq[:n]
-        if all(a < b for a, b in zip(sq, sq[1:])):
-            return sq
-    return list(range(1, n + 1))
+    sq = list(trail_seq)
+    if len(sq) < n:
+        return None
+    sq = sq[:n]
+    if any(a >= b for a, b in zip(sq, sq[1:])) or (sq and sq[0] < 1):
+        return None
+    return sq
 
 
 def _dump(p) -> str:
@@ -126,14 +130,17 @@ def build_payload(*, run, state, t, map_id, m, trail_m, base: set, cap=LIVE_CAP_
     en metros, `base` = celdas ya limpiadas al empezar el run (se restan). Si pasa de `cap`
     bytes: primero sube ds de `cleaned` (1,2,4,8), luego aclara el recorrido (`trail`/`trail_seq`;
     `tail` nunca). `trail_seq` = robot.trail_seq (nº de secuencia por punto, sobrevive al
-    submuestreo del robot); sin él, 1..n. Campos de secuencia:
+    submuestreo del robot). Si no hay `trail_seq` o no es fiable, el payload NO lleva los tres
+    campos de secuencia (el Panel usa el comportamiento antiguo en ese frame). Campos:
       seq       último nº de secuencia (0 = sin puntos)
       tail      últimos TAIL_N puntos sin submuestrear: [[seq, x, y], ...] (celdas, 1 decimal)
       trail_seq secuencias paralelas a `trail` (misma longitud), para ordenar/rellenar huecos"""
     p = {"v": 1, "run": run, "state": state, "t": t, "map": map_id, "frame": "cells",
          "bbox": None, "robot": None, "trail": [], "trail_n": 0,
-         "cleaned": {"ds": 1, "w": 0, "h": 0, "runs": []}, "cleaned_cells": 0,
-         "seq": 0, "tail": [], "trail_seq": []}
+         "cleaned": {"ds": 1, "w": 0, "h": 0, "runs": []}, "cleaned_cells": 0}
+    sq = seqs_for(trail_m, trail_seq)
+    if sq is not None:
+        p.update({"seq": 0, "tail": [], "trail_seq": []})
     if not m or not m.get("bbox"):
         return _dump(p)
     bb = m["bbox"]
@@ -143,15 +150,16 @@ def build_payload(*, run, state, t, map_id, m, trail_m, base: set, cap=LIVE_CAP_
         p["robot"] = [round(r["x"], 1), round(r["y"], 1),
                       None if r.get("angle") is None else round(r["angle"], 2)]
     full = trail_to_cells(trail_m or [], m)
-    sq = seqs_for(trail_m, trail_seq)
     p["trail_n"] = len(full)
-    p["seq"] = sq[-1] if sq else 0
-    p["tail"] = [[s_, x, y] for s_, (x, y) in zip(sq[-TAIL_N:], full[-TAIL_N:])]
+    if sq is not None:
+        p["seq"] = sq[-1] if sq else 0
+        p["tail"] = [[s_, x, y] for s_, (x, y) in zip(sq[-TAIL_N:], full[-TAIL_N:])]
 
     def _set_trail(n):
         idx = thin_idx(len(full), n)
         p["trail"] = [full[i] for i in idx]
-        p["trail_seq"] = [sq[i] for i in idx]
+        if sq is not None:
+            p["trail_seq"] = [sq[i] for i in idx]
 
     _set_trail(TRAIL_MAX)
     trail = p["trail"]
