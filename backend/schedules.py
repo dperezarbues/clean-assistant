@@ -42,13 +42,55 @@ def _date_for(mins: int, wd: int, now=None) -> datetime.date:
 
 
 def derive_exec(plan: dict) -> str:
-    """«ca» si algún paso lleva zonas/todo o hay más de un paso (lo ejecuta CA); si no «robot» (nativo)."""
+    """«ca» si el plan pide «hora exacta» (`on_time` true), si algún paso lleva zonas/todo o hay más
+    de un paso (lo ejecuta CA); si no «robot» (nativo). Sin `on_time` (planes guardados antes) =
+    comportamiento de siempre: el firmware nativo arranca ~5 min antes y reinicia a la hora."""
+    if plan.get("on_time") is True:
+        return "ca"
     steps = plan.get("steps") or []
     if len(steps) > 1:
         return "ca"
     if steps and (steps[0].get("target") or {}).get("type", "rooms") != "rooms":
         return "ca"
     return "robot"
+
+
+def _room_settings(r: dict) -> dict:
+    return {"fan": r.get("fan") or "Normal", "water": r.get("water") or "Medio",
+            "mop": r.get("mop") or "Estándar", "twice": bool(r.get("twice"))}
+
+
+def rooms_to_steps(plan: dict) -> list:
+    """Pasos equivalentes a `rooms` [{room,fan,water,mop,twice}] para que los ejecute el
+    secuenciador (los ajustes son POR PASO): habitaciones consecutivas con los mismos ajustes
+    comparten paso; si difieren, un paso por habitación, conservando el orden y los ajustes."""
+    steps = []
+    last = None
+    for r in plan.get("rooms") or []:
+        if r.get("room") is None:
+            continue
+        st = _room_settings(r)
+        if steps and st == last:
+            steps[-1]["target"]["rooms"].append(r["room"])
+            continue
+        last = st
+        mode = "vacuum" if st["water"] == "Off" and st["mop"] == "Off" else "both"
+        steps.append({"id": f"s{len(steps) + 1}", "target": {"type": "rooms", "rooms": [r["room"]]},
+                      "settings": {"mode": mode, **st}, "on_fail": "abort"})
+    return steps
+
+
+def apply_on_time(plan: dict) -> dict:
+    """Plan `on_time` creado en el editor simple (solo `rooms`): genera los pasos para el secuenciador
+    (marca `steps_from_rooms` para que el editor lo reabra en modo simple). No toca planes con pasos."""
+    if plan.get("on_time") is True and not plan.get("steps") and plan.get("rooms"):
+        steps = rooms_to_steps(plan)
+        if steps:
+            plan["steps"] = steps
+            plan["steps_from_rooms"] = True
+    elif not plan.get("on_time"):
+        plan.pop("steps_from_rooms", None)
+    return plan
 
 
 def is_native(plan: dict) -> bool:

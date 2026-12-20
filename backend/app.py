@@ -30,6 +30,8 @@ from backend.schedules import (ScheduleStore, suggested_plans, plan_from_order, 
                                normalize_once, validate as validate_plan_schedule, derive_exec,
                                detect_once_done, detect_once_missed, autoclean_ids)
 from backend import steps as seq_steps
+from backend.schedules import apply_on_time
+from backend.room_defaults import RoomDefaults
 from backend.sequencer import Sequencer, FileStore as SeqFileStore
 from backend.maps import MapStore
 from backend.history import HistoryStore, sequence_session
@@ -146,6 +148,7 @@ else:
 clients: set[WebSocket] = set()
 zones = ZoneStore(_data("zones.json"))       # zonas de Clean Assistant (persistentes)
 schedules = ScheduleStore(_data("schedules.json"))   # horarios (persistentes)
+room_defaults = RoomDefaults(_data("room_defaults.json"))   # ajustes recordados por habitación
 schedules.project_type = lambda: getattr(getattr(robot, "cfg", None), "project_type", None)
 if hasattr(robot, "rooms_meta"):
     robot.rooms_meta = lambda: _rooms_meta()
@@ -1752,6 +1755,13 @@ async def post_command(payload: dict):
         _seq_sync()
     if action in ("start", "clean_rooms", "clean_all"):
         _resend_zones_and_prefs()
+    if action == "clean_rooms":      # limpieza manual: lo enviado (ajustes globales) queda como lo último de esas habitaciones
+        try:
+            st = _global_clean_prefs()
+            st["twice"] = bool(payload.get("twice", st["twice"]))
+            room_defaults.update(_active_map(), {r: st for r in payload.get("rooms") or []})
+        except Exception:
+            pass
     result = robot.command(control)
     if isinstance(result, dict) and result.get("unsupported"):
         # el robot no admite este comando: no se refleja como si se hubiera aplicado (ni en el
@@ -2410,13 +2420,63 @@ def _plan_rooms_zones():
     return (rooms or None), zs
 
 
+def _remember_plan_rooms(plan: dict):
+    """Guarda como ajustes recordados los de cada habitación del plan (o de sus pasos de habitaciones)."""
+    mid = plan.get("mapid") or _active_map()
+    items = {}
+    for st in plan.get("steps") or []:
+        tg = st.get("target") or {}
+        if tg.get("type") == "rooms":
+            se = seq_steps.resolve_settings(st.get("settings"))
+            for r in tg.get("rooms") or []:
+                items[r] = {k: se[k] for k in ("fan", "water", "mop", "twice")}
+    for r in plan.get("rooms") or []:     # al final: manda lo que el usuario puso en cada habitación
+        if r.get("room") is not None:
+            items[r["room"]] = {k: r.get(k) for k in ("fan", "water", "mop", "twice") if k in r}
+    room_defaults.update(mid, items)
+
+
+def _global_clean_prefs() -> dict:
+    p = mqtt.prefs
+    return {"fan": p.get("fan"), "water": p.get("water"), "mop": p.get("mop"), "twice": bool(p.get("twice"))}
+
+
+@app.get("/api/room_defaults")
+def get_room_defaults():
+    """Ajustes recordados por habitación del mapa activo + los globales (valor para una habitación nunca usada)."""
+    return {"ok": True, "mapid": _active_map(), "rooms": room_defaults.get(_active_map()),
+            "global": _global_clean_prefs()}
+
+
+@app.post("/api/room_defaults")
+async def set_room_defaults(payload: dict):
+    """{rooms: {id: {fan, water, mop, twice}}} (o {room, fan, ...} para una sola)."""
+    items = payload.get("rooms")
+    if items is None and payload.get("room") is not None:
+        items = {payload["room"]: payload}
+    if not isinstance(items, dict):
+        return {"ok": False, "error": "rooms: formato inválido"}
+    room_defaults.update(_active_map(), items)
+    return {"ok": True, "mapid": _active_map(), "rooms": room_defaults.get(_active_map()),
+            "global": _global_clean_prefs()}
+
+
 @app.post("/api/schedules/save")
 async def schedule_save(payload: dict):
     plan = payload.get("plan") or payload
     plan.setdefault("mapid", _active_map())      # el horario pertenece al mapa activo
+    if "on_time" not in plan and not plan.get("id") and not plan.get("orderid"):
+        plan["on_time"] = True                   # plan NUEVO (sin id ni orden del robot): «hora exacta» por defecto
+    elif "on_time" not in plan:                  # guardado antes / del robot: conserva lo suyo (nativo si no lo tenía)
+        old_ = next((x for x in schedules.plans if x.get("id") == plan.get("id")), None)
+        if old_ and "on_time" in old_:
+            plan["on_time"] = old_["on_time"]
+    if "on_time" in plan:
+        plan["on_time"] = bool(plan["on_time"])
     if plan.get("steps") is not None and not isinstance(plan["steps"], list):
         return _plan_error("steps: formato inválido")
     normalize_once(plan)                          # «una vez»: fija date y days
+    apply_on_time(plan)                           # on_time desde el editor simple: rooms -> pasos del secuenciador
     errs = validate_plan_schedule(plan)
     rooms, zs = _plan_rooms_zones()
     errs += seq_steps.validate_plan(plan, rooms, zs)
@@ -2432,6 +2492,7 @@ async def schedule_save(payload: dict):
             plan["last_run"] = old["last_run"]      # editar sin cambiar fecha/hora no lo rearma
             plan["enable"] = False
     p = schedules.upsert(plan)                    # calcula `exec`
+    _remember_plan_rooms(p)
     if was_native and not schedules.is_native(p):
         robot.command(schedules.delete_command(old))      # nativo -> CA: fuera del robot (si no, correría dos veces)
     if schedules.is_native(p):
@@ -2530,6 +2591,8 @@ async def sequence_run(payload: dict):
     if why:
         return {"ok": False, "error": why}
     res = sq.start(steps, payload.get("name") or "Secuencia rápida", "manual")
+    if res.get("ok"):
+        _remember_plan_rooms({"steps": steps})
     _seq_sync()
     return res
 
