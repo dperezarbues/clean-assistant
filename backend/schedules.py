@@ -97,6 +97,72 @@ def validate(plan: dict, now=None) -> list[str]:
     return errs
 
 
+MISSED_GRACE_MIN = 15      # tras su hora un «una vez» sin ejecución registrada se da por perdido
+EARLY_MIN = 6              # el robot arranca ~5 min antes de la hora (pre-arranque del firmware)
+FINISHED = ("done", "missed")
+
+
+def once_ts(plan: dict):
+    """Epoch local de `date` + `time` de un plan «una vez» (None si falta alguno)."""
+    try:
+        d = datetime.date.fromisoformat(plan.get("date") or "")
+        hh, mm = (plan.get("time") or "").split(":")
+        return datetime.datetime(d.year, d.month, d.day, int(hh), int(mm)).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def is_finished(plan: dict) -> bool:
+    """«Una vez» ya consumido (hecho o perdido): se muestra en gris y no se vuelve a subir al robot."""
+    return bool(plan.get("once")) and (plan.get("last_run") or {}).get("status") in FINISHED
+
+
+def detect_once_done(plans: list, orders: list, now: float) -> list:
+    """[(plan_id, "done")] para los «una vez» nativos activos cuya orden del robot (mismo orderid)
+    ya está con enable 0 (el robot se desactiva solo al dispararla). Seguro con listas vacías o
+    parciales: sin la orden en la lista no hace nada. No marca si la hora del plan aún no ha
+    llegado (el usuario pudo reactivar/reprogramar y la lista del robot ir por detrás)."""
+    by_id = {int(o.get("orderid") or 0): o for o in (orders or []) if o.get("orderid")}
+    out = []
+    for p in plans:
+        if not p.get("once") or not p.get("enable", True) or p.get("last_run") or not is_native(p):
+            continue
+        o = by_id.get(int(cmd._order_id(p)))
+        if o is None or int(o.get("enable", 1) or 0) != 0:
+            continue
+        due = once_ts(p)
+        if due is None or now < due - EARLY_MIN * 60:
+            continue
+        out.append((p["id"], "done"))
+    return out
+
+
+def detect_once_missed(plans: list, now: float, busy_ids=()) -> list:
+    """[(plan_id, "missed")]: «una vez» activos, sin ejecución registrada, cuya fecha+hora (más
+    la gracia) ya pasó. No se reintentan (una limpieza que corre horas tarde rara vez se quiere)."""
+    out = []
+    for p in plans:
+        if not p.get("once") or not p.get("enable", True) or p.get("last_run") or p.get("id") in busy_ids:
+            continue
+        due = once_ts(p)
+        grace = max(MISSED_GRACE_MIN, int(p.get("late_grace_min") or 0))
+        if due is not None and now > due + grace * 60:
+            out.append((p["id"], "missed"))
+    return out
+
+
+def autoclean_ids(plans: list, days, now: float) -> list:
+    """ids de «una vez» terminados hace más de `days` días (0/None = nunca)."""
+    try:
+        days = int(days or 0)
+    except (TypeError, ValueError):
+        return []
+    if days <= 0:
+        return []
+    return [p["id"] for p in plans if is_finished(p)
+            and now - float((p.get("last_run") or {}).get("ts") or now) > days * 86400]
+
+
 def plan_from_order(order: dict, mapid) -> dict:
     """Convierte un horario del robot (getOrder6090) en un plan de Clean Assistant.
     El robot guarda la hora en UTC; se pasa a local para mostrarla/guardarla en CA."""
@@ -280,6 +346,9 @@ class ScheduleStore:
     # --- comandos para el robot ---
     def is_native(self, plan: dict) -> bool:
         return is_native(plan)
+
+    def is_finished(self, plan: dict) -> bool:
+        return is_finished(plan)
 
     def order_command(self, plan: dict, map_head_id: int, rooms_meta=None):
         # el horario se guarda en SU mapa (mapid del plan), no en el activo
