@@ -48,6 +48,9 @@ class RealRobot:
         self._trail_k = 1              # multiplicador del paso mínimo: se dobla al submuestrear la traza,
                                        # para que los puntos nuevos tengan la misma densidad que los viejos
         self._trail_map = None         # map_head_id de la traza (reinicia al cambiar de mapa)
+        self.trail_seq = []            # nº de secuencia de cada punto de `trail` (paralela, misma longitud):
+                                       # contador de puntos añadidos en el run, sobrevive al submuestreo
+        self._trail_n = 0              # puntos añadidos en el run (último seq)
         self._last_fault_log = 0        # último faultCode ya registrado en el log (para no repetir)
         self._save_notice_ts = 0.0     # último noticeSaveMap: el robot pide guardar un mapa nuevo (#17)
         self.orders = []               # horarios REALES guardados en el robot (getOrder6090)
@@ -403,9 +406,7 @@ class RealRobot:
             return
         self.map = None
         self.pose = None
-        self.trail = []
-        self._trail_last = None
-        self._trail_k = 1
+        self._trail_reset()
         self.map_empty = True
         self._got_map = True
         self._last_cells = None
@@ -611,15 +612,10 @@ class RealRobot:
         pt = [round(x, 2), round(y, 2)]
         last = self._trail_last
         if last is None or abs(pt[0] - last[0]) + abs(pt[1] - last[1]) >= self.fast_trail_step * self._trail_k:
-            self.trail.append(pt)
-            self._trail_last = pt
+            self._trail_add(pt)
             if len(self.trail) > TRAIL_STORE_MAX:
-                keep = self.trail[::2]
-                if keep[-1] is not self.trail[-1]:
-                    keep.append(self.trail[-1])
+                self._trail_thin()
                 self._fast_n0 //= 2
-                self.trail = keep
-                self._trail_k *= 2
         self._fast_set_pose(x, y, a)
 
     def _fast_set_pose(self, x, y, a):
@@ -671,6 +667,37 @@ class RealRobot:
             self._fast_apply(self._fast.last)
         return True
 
+    def _trail_reset(self):
+        """Traza vacía para un run nuevo (o mapa nuevo / sin mapa): puntos, umbral y secuencia."""
+        self.trail = []
+        self.trail_seq = []
+        self._trail_n = 0
+        self._trail_last = None
+        self._trail_k = 1
+
+    def _trail_add(self, pt):
+        """Añade un punto con su nº de secuencia (contador de puntos añadidos en el run). Si alguien
+        reasignó `trail` por fuera (tests, otro backend), rehace la secuencia 1..n antes de seguir.
+        `trail_seq` se escribe antes que `trail` para que un lector concurrente que copie
+        `trail` y luego `trail_seq` nunca vea menos secuencias que puntos."""
+        seq = getattr(self, "trail_seq", None)
+        if seq is None or len(seq) != len(self.trail):
+            self.trail_seq = seq = list(range(1, len(self.trail) + 1))
+            self._trail_n = max(getattr(self, "_trail_n", 0), seq[-1] if seq else 0)
+        self._trail_n = getattr(self, "_trail_n", 0) + 1
+        seq.append(self._trail_n)
+        self.trail.append(pt)
+        self._trail_last = pt
+
+    def _trail_thin(self):
+        """Submuestreo 1 de cada 2 de traza y secuencia a la vez, conservando siempre el último."""
+        idx = list(range(0, len(self.trail), 2))
+        if idx[-1] != len(self.trail) - 1:
+            idx.append(len(self.trail) - 1)
+        self.trail_seq = [self.trail_seq[i] for i in idx]
+        self.trail = [self.trail[i] for i in idx]
+        self._trail_k *= 2
+
     def _accumulate_trail(self, m, add=True):
         """Añade la posición del robot (en metros) a la traza del recorrido, solo mientras limpia
         o mapea. Reinicia al cambiar de mapa. Umbral de ~8 cm para no acumular en parado, y tope de
@@ -678,10 +705,8 @@ class RealRobot:
         mh = self.state.map_head_id
         if mh != self._trail_map:
             self._trail_map = mh
-            self.trail = []
-            self._trail_last = None
+            self._trail_reset()
             self._fast_n0 = 0
-            self._trail_k = 1
         rw = (m or {}).get("robot_world")
         if not add or not rw or rw.get("x") is None or self.state.state not in ("cleaning", "mapping"):
             return
@@ -689,11 +714,9 @@ class RealRobot:
         last = self._trail_last
         if last is not None and abs(pt[0] - last[0]) + abs(pt[1] - last[1]) < 0.08 * self._trail_k:
             return
-        self.trail.append(pt)
-        self._trail_last = pt
+        self._trail_add(pt)
         if len(self.trail) > TRAIL_STORE_MAX:
-            self.trail = self.trail[::2]        # submuestrea: 1 de cada 2 (conserva el último)
-            self._trail_k *= 2
+            self._trail_thin()                  # submuestrea: 1 de cada 2 (conserva el último)
 
     def _notify_orders(self):
         if self.on_orders:
@@ -902,9 +925,7 @@ class RealRobot:
             # traza: al iniciar una limpieza nueva (desde base/inactivo) empieza de cero;
             # reanudar (pausa->limpiando) o volver (a base->limpiando) conserva el recorrido.
             if self.state.state in ("cleaning", "mapping") and prev in ("docked", "idle"):
-                self.trail = []
-                self._trail_last = None
-                self._trail_k = 1
+                self._trail_reset()
                 self._fast.reset()
                 self._fast_n0 = 0
             # workMode activo no reconocido (sale 'inactivo'): candidato a mapeando/etc.
