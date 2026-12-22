@@ -30,6 +30,7 @@ from backend.schedules import (ScheduleStore, suggested_plans, plan_from_order, 
                                normalize_once, validate as validate_plan_schedule, derive_exec,
                                detect_once_done, detect_once_missed, autoclean_ids)
 from backend import steps as seq_steps
+from backend import ai_autolist
 from backend.schedules import apply_on_time
 from backend.room_defaults import RoomDefaults
 from backend.sequencer import Sequencer, FileStore as SeqFileStore
@@ -291,6 +292,7 @@ def _ui_trail() -> list:
 _ui_prefs = {"ai_objects_mqtt": False, "map_image_live": False, "map_image_interval": 30, "live_trail_mqtt": False, "frame_capture": False, "fast_pose": True, "robot_notices": False,
              "resend_before_clean": False, "lang": "es", "once_autoclean_days": 0}
 _ui_prefs.update(spots_enabled=True, spots_zone_action=False)   # puntos aprendidos (notes/27)
+_ui_prefs["ai_autolist_on_dock"] = False   # pide get_mark_ai_thing al volver a la base (backend/ai_autolist.py)
 # rango permitido para map_image_interval (ver MqttBridge.map_image_live_s / MAP_IMAGE_LIVE_S):
 # por debajo de 5 s se arriesga a saturar MQTT si el robot informa posición muy seguido; por
 # encima de 30 s (el valor por defecto de siempre) deja de sentirse "en vivo".
@@ -347,6 +349,7 @@ def _load_prefs():
     _ui_prefs["frame_capture"] = bool(p.get("frame_capture", False))
     _ui_prefs["fast_pose"] = bool(p.get("fast_pose", True))
     _ui_prefs["robot_notices"] = bool(p.get("robot_notices", False))
+    _ui_prefs["ai_autolist_on_dock"] = bool(p.get("ai_autolist_on_dock", False))
     _ui_prefs["resend_before_clean"] = bool(p.get("resend_before_clean", False))
     _ui_prefs["spots_enabled"] = bool(p.get("spots_enabled", True))
     _ui_prefs["spots_zone_action"] = bool(p.get("spots_zone_action", False))
@@ -372,6 +375,7 @@ def _save_prefs():
                        "frame_capture": _ui_prefs["frame_capture"],
                        "fast_pose": _ui_prefs["fast_pose"],
                        "robot_notices": _ui_prefs["robot_notices"],
+                       "ai_autolist_on_dock": _ui_prefs["ai_autolist_on_dock"],
                        "resend_before_clean": _ui_prefs["resend_before_clean"],
                        "spots_enabled": _ui_prefs["spots_enabled"],
                        "spots_zone_action": _ui_prefs["spots_zone_action"],
@@ -1282,10 +1286,29 @@ async def broadcast_link():
 _once_hk = {"ts": 0.0}
 
 
+_ai_autolist = ai_autolist.AutoListTrigger()
+
+
+def _ai_autolist_tick(now=None):
+    """Lista de obstáculos al volver a la base (pref ai_autolist_on_dock). True si se ha pedido."""
+    if not ai_autolist.supported(robot):
+        return False
+    fire = _ai_autolist.update(getattr(robot.state, "state", None), time.time() if now is None else now)
+    if not (fire and _ui_prefs.get("ai_autolist_on_dock")):
+        return False
+    try:
+        robot.command(cmd.get_mark_ai_thing())
+        print("[ai] limpieza terminada y en la base -> get_mark_ai_thing")
+    except Exception as e:
+        print(f"[ai] no se pudo pedir la lista de obstáculos: {e}")
+    return True
+
+
 async def _loop():
     while True:
         await asyncio.sleep(2)
         robot.tick()
+        _ai_autolist_tick()                       # lista de obstáculos al volver a la base (OFF por defecto)
         await _spots_tick()                       # puntos aprendidos: muestras de la limpieza en curso
         await broadcast()
         mqtt.publish_state()
@@ -1570,7 +1593,17 @@ def get_info():
             "live_trail_mqtt": mqtt.live_trail_mqtt,
             "resend_before_clean": _ui_prefs["resend_before_clean"],
             "lang": _ui_prefs["lang"],
-            "once_autoclean_days": _ui_prefs["once_autoclean_days"]}
+            "once_autoclean_days": _ui_prefs["once_autoclean_days"],
+            # opciones avanzadas (Ajustes -> Avanzado); *_supported: el driver las implementa
+            "ai_objects_mqtt": _ui_prefs["ai_objects_mqtt"],
+            "robot_notices": _ui_prefs["robot_notices"],
+            "robot_notices_supported": getattr(robot, "notices", None) is not None,
+            "frame_capture": _ui_prefs["frame_capture"],
+            "frame_capture_supported": getattr(robot, "framecap", None) is not None,
+            "fast_pose": _ui_prefs["fast_pose"],
+            "fast_pose_supported": hasattr(robot, "fast_pose"),
+            "ai_objects_supported": ai_autolist.supported(robot),
+            "ai_autolist_on_dock": _ui_prefs["ai_autolist_on_dock"]}
 
 
 def _supervisor_get(path: str):
@@ -1986,6 +2019,17 @@ async def set_ai_objects_mqtt(payload: dict):
     if not on:
         ai_mqtt.remove(mqtt)
     return {"ok": True, "ai_objects_mqtt": on}
+
+
+@app.post("/api/prefs/ai_autolist_on_dock")
+async def set_ai_autolist_on_dock(payload: dict):
+    """Al terminar una limpieza y quedar el robot en la base, pide UNA vez la lista de obstáculos
+    (get_mark_ai_thing); las fotos llegan por el pedido automático. OFF por defecto. Solo RealRobot."""
+    if not ai_autolist.supported(robot):
+        return {"ok": False, "error": "unsupported"}
+    _ui_prefs["ai_autolist_on_dock"] = bool(payload.get("value"))
+    _save_prefs()
+    return {"ok": True, "ai_autolist_on_dock": _ui_prefs["ai_autolist_on_dock"]}
 
 
 @app.post("/api/prefs/map_image_interval")

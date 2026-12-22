@@ -1,3 +1,55 @@
+# RC 2026-12-23 — advanced toggles + auto object list
+
+Base: `af99a84` (rc/2026-12-22 = deployed `2514c8a` + audit note). Branch: `rc/2026-12-23`.
+Offline only: not deployed, not pushed, not tried on the robot.
+
+## What changed
+
+1. **Settings → "Avanzado" section** (`backend/static/index.html`, new-gen only via `nolegacy`):
+   toggles for `robot_notices`, `ai_autolist_on_dock`, `ai_objects_mqtt`, `live_trail` (pref
+   `live_trail_mqtt`), `fast_pose`, `frame_capture`, each with a short help text (what it does and
+   its load/robot impact), translated in all 8 languages. Each posts `{"value": v}` to the existing
+   `/api/prefs/<name>` endpoint and reverts the switch if the backend answers `ok: false`. A row is
+   only shown when the driver supports it.
+2. **`/api/info`** now also returns `ai_objects_mqtt`, `robot_notices`, `frame_capture`,
+   `fast_pose`, `ai_autolist_on_dock` and `*_supported` flags (`robot_notices_supported`,
+   `frame_capture_supported`, `fast_pose_supported`, `ai_objects_supported`) so the UI can show
+   the current values.
+3. **Auto object list on dock** (`backend/ai_autolist.py`, new pref `ai_autolist_on_dock`, default
+   OFF, endpoint `POST /api/prefs/ai_autolist_on_dock`). Polled from `_loop()` every 2 s: armed
+   when the robot reports `cleaning`; fires once when the robot then stays `docked`/`charging` for
+   10 s; `paused`/`returning`/`idle` keep it armed but never fire; a brief dock-and-leave resets the
+   settle clock. On fire, with the pref on, CA sends `get_mark_ai_thing` once; missing photos
+   follow through the existing `ai_autofetch` path. Guard: only drivers with `request_ai_photo` and
+   `robot.ai` (RealRobot); the endpoint answers `unsupported` otherwise.
+   Note: with `robot_notices` off, this is the only way objects reach CA without pressing refresh.
+4. **Tests**: new `tests/test_ai_autolist.py` (trigger sequences, once per run, never while
+   cleaning, pref off = nothing sent, unsupported driver, endpoint + prefs.json persistence and
+   reload for all six flags, UI wiring present).
+
+## Feature flags (prefs in backend/app.py)
+
+| Pref | Default | UI toggle | Feature |
+|---|---|---|---|
+| ai_objects_mqtt | off | Avanzado (new) | AI obstacle photo as HA image entity |
+| ai_autolist_on_dock | off | Avanzado (new) | **new**: get_mark_ai_thing once after a clean, when docked |
+| live_trail_mqtt | off | Avanzado (new) | live route + cleaned area on MQTT |
+| frame_capture | off | Avanzado (new) | passive syn_no_cache frame capture |
+| fast_pose | **on** | Avanzado (new) | 7090 fast pose (deployed default, kept) |
+| robot_notices | off | Avanzado (new) | robot→CA notice channel |
+| resend_before_clean | off | Robot | re-send zone set_area before a clean |
+| spots_enabled | **on** | spots panel | learned spots evidence/UI (passive, no robot commands) |
+| spots_zone_action | off | spots panel | spot → zone action |
+| map_image_live | off | Mapa | live map image on MQTT |
+| once_autoclean_days | 0 | Robot | auto-delete finished once plans |
+
+## Tests
+
+`python tests/run.py` (venv with requirements.txt + httpx): **41/41 passed** (40 existing + new
+test_ai_autolist.py).
+
+---
+
 # RC 2026-12-22 — branch audit
 
 Base: `2514c8a` (feat/live-tail-seq, the build deployed on the Pi). Branch: `rc/2026-12-22`.
