@@ -1,4 +1,6 @@
 # Textos de faultCode del 7090 según la app Cecotec es.cecotec.s7090 v2.0.23 (conga-firmware-re notes/73).
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from conga_core.state import WARN_MESSAGES, _warn_message, _is_error_fault
 fails = []
 def check(c, m=""):
