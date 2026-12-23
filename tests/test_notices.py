@@ -20,9 +20,18 @@ def fx(n): return open(os.path.join(FIX, n), encoding="utf-8").read()
 # ---- respuesta ----
 r = N.build_notice_config_reply("T1")
 check(r["service"] == N.NOTICE_SERVICE and r["code"] == 0 and r["traceId"] == "T1")
-e = r["result"][0]
-check(len(r["result"]) == 1 and e["noticeName"] == "1_1590" and e["noticeType"] == 1 and e["open"] == 1
-      and all(isinstance(e[k], int) for k in ("noticeId", "noticeType", "open", "createTime")), e)
+ents = r["result"]
+check(isinstance(ents, list) and len(ents) == 21 and len(ents) < 50, len(ents))
+nums = [int(e["noticeName"].split("_")[1]) for e in ents]
+check(nums == list(range(1001, 1021)) + [1590], nums)
+check(all(e["noticeType"] == 1 and e["open"] == 1 and e["noticeName"].startswith("1_") for e in ents))
+check(all(isinstance(e[k], int) for e in ents for k in ("noticeId", "noticeType", "open", "createTime")))
+check(len({e["noticeId"] for e in ents}) == len(ents), "noticeId unicos")
+off = N.build_notice_config_reply("T2", enabled=False)["result"]
+check([e["noticeName"] for e in off] == [e["noticeName"] for e in ents] and all(e["open"] == 0 for e in off)
+      and [e["noticeId"] for e in off] == [e["noticeId"] for e in ents], "rollback: mismas entradas con open=0")
+one = N.build_notice_config_reply("T3", num=1590, notice_id=9001)["result"]
+check(len(one) == 1 and one[0]["noticeName"] == "1_1590" and one[0]["noticeId"] == 9001)
 
 # ---- parseo ----
 msg = json.loads(fx("notices_push_ai_thing.json"))
@@ -54,15 +63,17 @@ push = json.dumps(msg).encode()
 rob = R.RealRobot(Cfg(), logger=lambda *a: None)
 check(rob.notices.enabled is False)
 rob._handle_msg(None, req)
-check(sent[-1] == {"code": 0, "traceId": "42", "service": "sweeper-app-user/robot/get_notice_config", "result": True}, sent[-1])
+check(isinstance(sent[-1]["result"], list) and len(sent[-1]["result"]) == 21 and all(e["open"] == 0 for e in sent[-1]["result"]), "OFF: tabla cerrada (rollback)")
 rob._handle_msg(None, push)
 check(len(rob.notices) == 0 and sent[-1]["result"] is True, "OFF: ignora")
 
 rob.notices.enabled = True
 rob._handle_msg(None, req)
-check(sent[-1]["result"][0]["noticeName"] == "1_1590" and sent[-1]["traceId"] == "42", sent[-1])
+check(sent[-1]["result"][0]["noticeName"] == "1_1001" and sent[-1]["traceId"] == "42"
+      and all(e["open"] == 1 for e in sent[-1]["result"]), sent[-1])
 rob._handle_msg(None, push)
 check(len(rob.notices) == 1 and rob.notices.last(1)[0]["type"] == 1590)
+check(len(rob.detections.list()) == 1 and rob.detections.list()[0]["source"] == "push", "push -> detecciones")
 check(sent[-1] == {"code": 0, "traceId": sent[-1]["traceId"], "service": "sweeper-transmit/transmit/to_bind", "result": True})
 rob._handle_msg(None, b'{"service":"sweeper-transmit/transmit/to_bind","content":"{{garbage"}')
 check(len(rob.notices) == 1)
