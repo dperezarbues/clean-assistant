@@ -496,6 +496,14 @@ class MqttBridge:
             "name": t(lang, "Limpiar toda la casa"), "unique_id": f"{uid}_clean_all",
             "command_topic": self.t_cmd, "payload_press": "start", "icon": "mdi:home"})
 
+        # cámara del robot (Frigate): CA solo PIDE; Home Assistant decide (interruptor, base, 15 min).
+        # Tópico conga/camara/request (automation: packages/conga_camara.yaml). Sin lógica propia en CA.
+        for _cam, _pl, _ic in (("on", "ON", "mdi:cctv"), ("off", "OFF", "mdi:cctv-off")):
+            self._disc("button", f"{uid}_camera_{_cam}", {
+                "name": t(lang, "Cámara del robot: encender" if _pl == "ON" else "Cámara del robot: apagar"),
+                "unique_id": f"{uid}_camera_{_cam}",
+                "command_topic": "conga/camara/request", "payload_press": _pl, "icon": _ic})
+
         # selectores: potencia / agua / mopa / modo / tipo de base. Las OPCIONES se traducen,
         # pero la clave canónica que entiende conga_core.commands se guarda en _opt_reverse
         # para poder volver a ella cuando HA manda de vuelta el valor elegido (_on_message).
@@ -597,6 +605,7 @@ class MqttBridge:
                 ("sensor", f"{uid}_bh_drain"), ("sensor", f"{uid}_bh_charge"),
                 ("sensor", f"{uid}_sensor_hours"), ("binary_sensor", f"{uid}_sensor_due"),
                 ("button", f"{uid}_sensor_reset"), ("button", f"{uid}_clean_all"),
+                ("button", f"{uid}_camera_on"), ("button", f"{uid}_camera_off"),
                 ("sensor", f"{uid}_warning"),
                 ("number", f"{uid}_volume"), ("button", f"{uid}_dust"),
                 ("select", f"{uid}_dust_freq"), ("binary_sensor", f"{uid}_low_water")]
@@ -1037,6 +1046,7 @@ class MqttBridge:
                     f"conga/{node}/ota/set", f"conga/{node}/quiet/set",
                     f"conga/{node}/quiet_begin/set", f"conga/{node}/quiet_end/set",
                     f"conga/{node}/voice/set", f"conga/{node}/voice_volume/set",
+                    "conga/camara/request",   # solo se anuncia: la consume Home Assistant (ver más abajo)
                     # barrido de configs retenidas: para retirar habitaciones/horarios obsoletos
                     f"{self.disc}/switch/+/config", f"{self.disc}/button/+/config"):
             client.subscribe(sub)
@@ -1105,6 +1115,9 @@ class MqttBridge:
                 if payload:
                     self._sweep_stale_config(topic)
                 return
+
+            if topic == "conga/camara/request":
+                return   # petición de cámara: la decide Home Assistant (packages/conga_camara.yaml), CA no hace nada
 
             if topic == "homeassistant/status":
                 if payload == "online":
