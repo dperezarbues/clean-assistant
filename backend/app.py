@@ -698,6 +698,10 @@ mqtt.live_trail_mqtt = _ui_prefs["live_trail_mqtt"]   # recorrido/zona limpiada 
 if hasattr(robot, "fast_pose"):
     robot.fast_pose = _ui_prefs["fast_pose"]           # pose rápida del 7090 (G3b); sin frames rápidos no cambia nada
     robot.fast_pose_hz = float(os.environ.get("CA_FAST_POSE_HZ", "1") or 1)
+if getattr(robot, "detections", None) is not None:       # detecciones de la IA (nota 68): siempre activas, persistentes
+    from conga_core.detections import DetectionStore
+    robot.detections = DetectionStore(_data("detections.json"),
+                                      run_fn=lambda: int(_session[0]["start"]) if _session[0] else None)
 if getattr(robot, "notices", None) is not None and _ui_prefs["robot_notices"]:
     robot.notices.enabled = True                       # avisos robot->CA (Track C): OFF por defecto
 if getattr(robot, "framecap", None) is not None and _ui_prefs["frame_capture"]:
@@ -1796,6 +1800,16 @@ def get_ai_objects():
     store = getattr(robot, "ai", None)
     return {"supported": store is not None, "mqtt": _ui_prefs["ai_objects_mqtt"],
             "objects": store.list() if store else []}
+
+
+@app.get("/api/detections")
+def get_detections(run: str = "", limit: int = 500):
+    """Detecciones de la IA por limpieza (campo 15 del mapa + push_ai_thing). Solo lectura, siempre activo."""
+    ds = getattr(robot, "detections", None)
+    if ds is None:
+        return {"supported": False, "runs": [], "detections": []}
+    return {"supported": True, "run": run or None, "runs": ds.runs(),
+            "detections": ds.list(run or None, max(0, min(limit, 2000)))}
 
 
 @app.get("/api/ai-objects/{oid}.jpg")

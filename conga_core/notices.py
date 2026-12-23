@@ -6,7 +6,7 @@ con `notify_id -1` mientras su tabla de avisos esté vacía. La tabla se llena a
 `sweeper-app-user/robot/get_notice_config` con `result` = ARRAY de
 {noticeId, noticeType, noticeName "<a>_<num>", open, createTime} (CManagerWebsocket.c wsRecvData,
 ~l.511-575 [verificado en el decompilado]). Con pref `robot_notices` activa respondemos con una
-entrada (num 1590); el formato exacto de la respuesta completa es [inferido] hasta la prueba en vivo.
+entrada por clase 1001..1020 + 1590 (nota 67: con solo la 1590 el robot descartaba todo con notify_id -1).
 """
 import time
 from collections import deque
@@ -17,12 +17,30 @@ NOTICE_ID = 9001
 RING_MAX = 200
 
 
-def build_notice_config_reply(trace="", num=NOTICE_NUM, notice_id=NOTICE_ID, service=NOTICE_SERVICE) -> dict:
-    """Respuesta con la tabla de una entrada. noticeType = 1 = primer número de noticeName
-    (el robot compara ambos; si coinciden solo elige setters especiales, num desconocido no hace nada)."""
+AI_CLASS_NUMS = tuple(range(1001, 1021))     # clases de IA 1001..1020 (las reales llegan a ~1016)
+NOTICE_ID_BASE = 9000                        # noticeId = 9000 + num (unico por entrada; 1590 -> 9001 se mantiene aparte)
+
+
+def notice_nums() -> list:
+    """Numeros de clase de la tabla: 1001..1020 + 1590 (aviso 'tap' sintetico). 21 entradas << 50 huecos."""
+    return list(AI_CLASS_NUMS) + [NOTICE_NUM]
+
+
+def build_notice_config_reply(trace="", num=None, notice_id=None, service=NOTICE_SERVICE, enabled=True) -> dict:
+    """Respuesta de get_notice_config: UNA entrada por clase de IA (1001..1020) + la 1590, cada una con
+    noticeName "1_<num>" (el robot guarda N=<num> y busca por num en handleGetNotifyId; con tabla de una
+    sola entrada todas las clases reales daban notify_id -1, nota 67). noticeType 1 = primer numero de
+    noticeName. open=1 con enabled, open=0 al desactivar (el robot conserva su ultima tabla si no llega
+    un array, asi que el rollback tambien es un array, con las mismas entradas cerradas).
+    `num`/`notice_id` (compat): fuerzan una tabla de una sola entrada."""
+    if num is not None:
+        entries = [(int(num), int(notice_id) if notice_id is not None else NOTICE_ID)]
+    else:
+        entries = [(n, NOTICE_ID if n == NOTICE_NUM else NOTICE_ID_BASE + n) for n in notice_nums()]
+    op = 1 if enabled else 0
     return {"code": 0, "traceId": str(trace), "service": service,
-            "result": [{"noticeId": int(notice_id), "noticeType": 1,
-                        "noticeName": f"1_{int(num)}", "open": 1, "createTime": 0}]}
+            "result": [{"noticeId": nid, "noticeType": 1, "noticeName": f"1_{n}", "open": op, "createTime": 0}
+                       for n, nid in entries]}
 
 
 def parse_push_ai_thing(msg, now=None) -> dict | None:

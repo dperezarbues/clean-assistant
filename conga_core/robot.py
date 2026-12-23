@@ -25,6 +25,7 @@ from .config import WS_MAGIC, RobotConfig
 from .state import RobotState, WARN_MESSAGES
 from .framecap import FrameCapture
 from . import notices as nt
+from . import detections as det
 from . import fastpose as fp
 
 
@@ -71,6 +72,7 @@ class RealRobot:
         self.framecap = FrameCapture(os.environ.get("CA_FRAME_CAPTURE", "").strip().lower()
                                      in ("1", "true", "yes", "on"), log=logger)
         self.notices = nt.NoticeRing()  # avisos robot->CA (Track C); pref robot_notices, OFF por defecto
+        self.detections = det.DetectionStore()   # detecciones de la IA por limpieza (nota 68); app.py le da ruta + run_fn
         self.notices.enabled = os.environ.get("CA_ROBOT_NOTICES", "").strip().lower() in ("1", "true", "yes", "on")
         # pose rápida (G3b): frames binarios syn_no_cache a ~1.3 Hz; se activa sola si llegan
         self.fast_pose = True          # pref `fast_pose`; sin frames rápidos nada cambia
@@ -414,6 +416,14 @@ class RealRobot:
         self.log("  [robot] sin mapa (se han borrado todos)")
         self._notify_map()
 
+    def _ingest_detections(self, m):
+        """Objetos IA fusionados del campo 15 -> almacen de detecciones (solo lectura, sin peticiones)."""
+        try:
+            if m and m.get("objects"):
+                self.detections.ingest_map_objects(m["objects"])
+        except Exception:
+            pass
+
     def _observe(self, direction, payload):
         """En modo cloud: alimenta estado/mapa desde el tráfico y registra los
         comandos de la app (para depurar funciones aún no integradas)."""
@@ -421,6 +431,7 @@ class RealRobot:
             try:
                 m = cmap.decode_map(payload)
                 self.map = m
+                self._ingest_detections(m)
                 self.map_empty = False
                 self.pose = m.get("robot")
                 self._accumulate_trail(m)
@@ -801,6 +812,7 @@ class RealRobot:
             try:
                 m = cmap.decode_map(payload)
                 self.map = m
+                self._ingest_detections(m)
                 self.map_empty = False
                 self._got_map = True
                 self._accumulate_trail(m, add=False)     # solo el reinicio por cambio de mapa
@@ -899,6 +911,7 @@ class RealRobot:
                     n = nt.parse_push_ai_thing(msg)
                     if n:
                         self.notices.add(n)
+                        self.detections.add_push(n)
                 else:
                     self._parse_ack(data)
             except Exception:
@@ -907,8 +920,11 @@ class RealRobot:
                     "service": "sweeper-transmit/transmit/to_bind", "result": True}))
             return
 
-        if self.notices.enabled and service.split("?")[0].endswith("robot/get_notice_config"):
-            ws.send(tls, json.dumps(nt.build_notice_config_reply(trace, service=service.split("?")[0])))
+        if service.split("?")[0].endswith("robot/get_notice_config"):
+            # siempre un ARRAY: con la pref apagada, las mismas entradas con open=0 (el robot conserva su ultima
+            # tabla si recibe otra cosa, asi que el rollback tiene que cerrarlas explicitamente; nota 67)
+            ws.send(tls, json.dumps(nt.build_notice_config_reply(trace, service=service.split("?")[0],
+                                                                 enabled=self.notices.enabled)))
             return
 
         # cualquier otro servicio: acuse genérico
