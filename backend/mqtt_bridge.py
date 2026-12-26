@@ -25,6 +25,7 @@ from conga_core import commands as cmd
 from backend.i18n import t, VALID_LANGS
 from backend.mqtt_zones import ZoneButtons
 from backend.mqtt_sequence import SequenceEntities
+from backend.room_lights import RoomLights
 
 # Estados válidos del esquema 'state' de la entidad vacuum de HA (schema: state). HA SOLO acepta
 # estos seis; 'mapping' NO es válido (HA lo rechaza con "Received unsupported state"), por eso el
@@ -181,6 +182,7 @@ class MqttBridge:
         self.zone_buttons = ZoneButtons(self)   # botones de zonas de limpieza (backend/mqtt_zones.py)
         self.user_event = None                  # app.py: callable(kind) -> secuenciador (stop/home de una persona)
         self.sequence = SequenceEntities(self)  # sensor/botones de secuencias (backend/mqtt_sequence.py)
+        self.lights = RoomLights(self, env)     # luz de la cámara + próxima habitación (backend/room_lights.py)
         self.t_state = f"conga/{self.node}/state"
         self.t_cmd = f"conga/{self.node}/command"
         self.t_avail = f"conga/{self.node}/availability"
@@ -259,9 +261,11 @@ class MqttBridge:
         self.client.on_message = self._on_message
         self.client.connect_async(self.host, self.port, 60)
         self.client.loop_start()
+        self.lights.start()
         self.log(f"[MQTT] puente HA activo -> {self.host}:{self.port}")
 
     def stop(self):
+        self.lights.stop()
         self._stopping = True           # distingue esta desconexión buscada de una caída real
         if self._avail_timer is not None:
             self._avail_timer.cancel()
@@ -391,6 +395,7 @@ class MqttBridge:
             "name": f"Conga {t(lang, 'Habitación actual')}", "unique_id": f"{uid}_room_now",
             "state_topic": f"conga/{node}/room_now", "icon": "mdi:home-map-marker"})
         self._pub(f"conga/{node}/room_now", self._current_room_name())
+        self.lights.discovery()      # room_now_id, next_room(_id), camera_dark, light
         # mapa (geometría + traza) para tarjetas/floorplans de HA. Estado = nº de habitaciones
         # (estable); habitaciones/bbox/world/robot/base/traza van como atributos. Se publica con
         # margen (throttle) para no llenar el recorder mientras el robot limpia. SIN la rejilla de
@@ -606,6 +611,7 @@ class MqttBridge:
                 ("sensor", f"{uid}_sensor_hours"), ("binary_sensor", f"{uid}_sensor_due"),
                 ("button", f"{uid}_sensor_reset"), ("button", f"{uid}_clean_all"),
                 ("button", f"{uid}_camera_on"), ("button", f"{uid}_camera_off"),
+                *RoomLights.discovery_objects(uid),
                 ("sensor", f"{uid}_warning"),
                 ("number", f"{uid}_volume"), ("button", f"{uid}_dust"),
                 ("select", f"{uid}_dust_freq"), ("binary_sensor", f"{uid}_low_water")]
@@ -994,6 +1000,7 @@ class MqttBridge:
         if s.clean_time is not None:
             self._pub(f"conga/{self.node}/time", s.clean_time)
         self._pub(f"conga/{self.node}/room_now", self._current_room_name())
+        self.lights.on_state()        # room_now_id y limpieza de next_room
         if s.quiet:
             self._pub(f"conga/{self.node}/quiet", "on" if s.quiet.get("is_open") else "off")
             self._pub(f"conga/{self.node}/quiet_begin", _min_to_hhmm(s.quiet.get("begin_time")))

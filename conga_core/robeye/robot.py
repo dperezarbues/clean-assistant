@@ -634,6 +634,31 @@ class RobEyeRobot:
         self._accumulate_trail(x, y)
         self._fire(self.on_pose)
 
+    DOCK_RADIUS_U = 400                    # ~0.8 m en unidades del robot (UNIT_M = 2 mm)
+
+    def locate(self, x, y, frame="pose"):
+        """Clasifica un punto del mapa 7090: ('dock', None) | ('room', id de CA) | (None, None).
+        `frame`: 'pose' = unidades crudas de get/rob_pose (x1, y1; se invierte y como hace
+        _poll_pose), 'area' = unidades del robot ya con y invertida (el marco de _areas/_dock),
+        'm' = metros del mapa de CA (robot_world: x1*UNIT_M, -y1*UNIT_M)."""
+        x, y = float(x), float(y)
+        if frame == "pose":
+            y = -y
+        elif frame == "m":
+            x, y = x / UNIT_M, y / UNIT_M
+        elif frame != "area":
+            raise ValueError(f"frame desconocido: {frame}")
+        d = self._dock
+        if d and (x - d["x"]) ** 2 + (y - d["y"]) ** 2 <= self.DOCK_RADIUS_U ** 2:
+            return ("dock", None)
+        for a in self._areas:
+            if a.get("area_type") == "room" and a.get("area_state") != "inactive" \
+                    and _pip(x, y, [(q["x"], q["y"]) for q in a["points"]]):
+                rid = self._to_ca.get(int(a["id"]))
+                if rid is not None:
+                    return ("room", rid)
+        return (None, None)
+
     def _poll_task(self):
         """Última tarea del robot (get/task_history) -> m², minutos y habitaciones de la limpieza en
         curso, para el historial y los sensores de CA."""
