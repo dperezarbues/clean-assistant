@@ -379,7 +379,20 @@ class RoomLights:
         if kind != "room":
             self._tgt_cand = None
             return False
-        if rid == self.current_room_id() or rid == self._last_room:   # la actual o la que acaba de dejar: waypoint, no la siguiente
+        if rid == self.current_room_id():
+            # Trabajo dentro de la habitación actual (zonas sin limpiar, junto a una puerta o no): no es un cambio de
+            # habitación. Si había una anunciada y el robot sigue dos destinos seguidos dentro de la actual, era falsa.
+            if self._next is not None:
+                if self._tgt_cand == ("cur", rid):
+                    self._tgt_cand = None
+                    with self._lock:
+                        self._set_next(None)
+                    return None
+                self._tgt_cand = ("cur", rid)
+                return False
+            self._tgt_cand = None
+            return False
+        if rid == self._last_room:                       # la que acaba de dejar: waypoint, no la siguiente
             self._tgt_cand = None
             return False
         if self._tgt_cand == rid:

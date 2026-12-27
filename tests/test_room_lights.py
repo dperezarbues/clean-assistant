@@ -321,6 +321,12 @@ assert tg2(t5 - 3, [1.8, -1.0], [1.1, -1.0]) == 3             # 2ª vez: next_ro
 assert fake.last(f"conga/{N}/next_room_id") == "3"
 assert L._door_probe([1.0, -1.0], None) == [1.0, -1.0]        # sin s: g
 assert L._door_probe([1.0, -1.0], [1.0, -1.05]) == [1.0, -1.0]  # robot casi encima: g
+# robot en la 2 limpia una zona pendiente junto a una puerta: next_room falso se retira con dos destinos dentro de la 2
+robot.state.cleaning_room = 2; br.publish_state()
+L._set_next(3); L._tgt_wall = None; L._tgt_cand = None
+t6 = L._clock()
+assert tg2(t6 - 4, [1.0, -1.0], [0.5, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") == "3"   # 1º dentro: aún no
+assert tg2(t6 - 3, [0.9, -1.0], [0.4, -1.0]) is None and fake.last(f"conga/{N}/next_room_id") == ""     # 2º dentro: se retira
 robot.state.state = "docked"; br.publish_state()
 
 # --- 5. descubrimiento + retirada ---
