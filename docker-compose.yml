@@ -11,6 +11,7 @@ services:
     ports:
       - "8000:8000"   # interfaz web  -> http://este-host:8000
       - "9090:9090"   # servidor del robot (TLS + WebSocket)
+      - "9091:9091"   # sidecar de la cámara del robot (websocket plano, CAMSTREAM_TOKEN)
       # solo con CONGA_BACKEND=legacy (Conga 3090/3490/4090): comandos, mapa y hora
       - "4010:4010"
       - "4030:4030"

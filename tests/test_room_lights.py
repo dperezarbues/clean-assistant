@@ -50,8 +50,9 @@ try:
 except ValueError:
     pass
 
-# --- 3. bridge + lights con robot simulado ---
-ENV = {"MQTT_HOST": "localhost", "CAMSTREAM_TOKEN": "SECRETTOKEN", "CAMSTREAM_URL": "http://cam:8090/"}
+# --- 3. bridge + lights con robot simulado, servidor websocket de extremo a extremo ---
+import base64, socket, struct, time, hashlib
+ENV = {"MQTT_HOST": "localhost", "CAMSTREAM_TOKEN": "SECRETTOKEN", "SIDECAR_PORT": "0"}
 def env(k, d=None): return ENV.get(k, d)
 rooms = {2: {"name": "Cocina"}, 3: {"name": "Salón"}}
 robot = MockRobot()
@@ -62,41 +63,129 @@ br = MqttBridge(robot, ScheduleStore(tmp), env, lambda: 1, lambda: rooms)
 fake = FakeClient(); br.client = fake
 logs = []; br.log = logs.append
 N = br.node
-assert br.lights.url == "http://cam:8090"
+L = br.lights
+fake_now = [time.time()]
+L._clock = lambda: fake_now[0]
+L.start()
+assert L.port, "el servidor debe estar escuchando"
 
-calls = []
-light = {"age_s": 1.2, "gain_now": 960, "gain_min_30s": 958, "gain_min_120s": 958}
-def fetch():
-    calls.append(1); return dict(light)
-br.lights._fetch = fetch
-br.lights._fetch_target = lambda: {"wall": None, "g": None}
 
-# sondeo solo activo
+def connect(token="SECRETTOKEN", path="/sidecar"):
+    s = socket.create_connection(("127.0.0.1", L.port), timeout=3)
+    key = base64.b64encode(os.urandom(16)).decode()
+    h = f"GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+    if token is not None:
+        h += f"Authorization: Bearer {token}\r\n"
+    s.sendall((h + "\r\n").encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        c = s.recv(1)
+        if not c: break
+        buf += c
+    return s, buf.decode("latin-1")
+
+def wsend(s, obj, op=1, raw=None):
+    data = raw if raw is not None else json.dumps(obj).encode()
+    mk = os.urandom(4)
+    n = len(data)
+    hd = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n))
+    s.sendall(hd + mk + bytes(b ^ mk[i % 4] for i, b in enumerate(data)))
+
+def closed(s, t=2.0):
+    s.settimeout(t)
+    try:
+        while True:
+            if not s.recv(256): return True
+    except socket.timeout:
+        return False
+    except OSError:
+        return True
+
+def wait(cond, t=3.0):
+    t0 = time.time()
+    while time.time() - t0 < t:
+        if cond(): return True
+        time.sleep(0.02)
+    return False
+
+def hello(s, sn="X"): wsend(s, {"t": "hello", "sn": sn, "v": 1})
+seqs = {"light": 0, "target": 0}
+def light(s, gmin=958, age=1.2):
+    seqs["light"] += 1
+    wsend(s, {"t": "light", "ts": 1, "seq": seqs["light"], "exp": 10, "gain": 960, "gain_min_30s": gmin,
+              "gain_min_120s": gmin, "gain_max_30s": 999, "age_s": age})
+def target(s, wall, g):
+    seqs["target"] += 1
+    wsend(s, {"t": "target", "ts": 1, "seq": seqs["target"], "wall": wall, "g": g, "s": [0, 0]})
+def dark(): return fake.last(f"conga/{N}/camera_dark")
+
+# auth: sin token / token malo -> 401; ruta mala -> 400
+for tok in (None, "malo"):
+    s, resp = connect(token=tok)
+    assert resp.startswith("HTTP/1.1 401"), resp
+    assert closed(s); s.close()
+s, resp = connect(path="/otra"); assert resp.startswith("HTTP/1.1 400"); s.close()
+assert fake.last(f"conga/{N}/sidecar_connected") is None
+
+# hello con SN distinto: se cierra (cuando CA conoce el SN)
+class Cfg: sn = "SN-REAL"; configured = True
+robot.cfg = Cfg()
+s, resp = connect(); assert resp.startswith("HTTP/1.1 101")
+hello(s, "SN-OTRO"); assert closed(s); s.close()
+# mensaje sin hello previo: se cierra
+s, resp = connect(); light(s); assert closed(s); s.close()
+assert wait(lambda: fake.last(f"conga/{N}/sidecar_connected") == "OFF")
+
+# robot en base: el light se ignora
 robot.state.state = "docked"
-br.lights.poll_once()
-assert not calls, "no debe sondear con el robot en la base"
-assert json.loads(fake.last(f"conga/{N}/light"))["streaming"] is False
-assert fake.last(f"conga/{N}/camera_dark") == "unknown"
+s, resp = connect(); assert resp.startswith("HTTP/1.1 101")
+hello(s, "SN-REAL")
+assert wait(lambda: fake.last(f"conga/{N}/sidecar_connected") == "ON")
+light(s); time.sleep(0.2)
+assert json.loads(fake.last(f"conga/{N}/light") or '{"streaming": false}')["streaming"] is False
+assert dark() in (None, "unknown")
 
-robot.state.state = "cleaning"
-br.lights.poll_once()
-assert len(calls) == 1
-assert fake.last(f"conga/{N}/camera_dark") == "ON"
+# activo: light -> camera_dark con histéresis
+robot.state.state = "cleaning"; robot.state.cleaning_room = 2
+light(s, 958); assert wait(lambda: dark() == "ON")
 assert json.loads(fake.last(f"conga/{N}/light"))["gain_min_30s"] == 958
-light["gain_min_30s"] = 920; br.lights.poll_once()
-assert fake.last(f"conga/{N}/camera_dark") == "ON"        # hold
-light["gain_min_30s"] = 400; br.lights.poll_once()
-assert fake.last(f"conga/{N}/camera_dark") == "OFF"
-light["gain_min_30s"] = 920; br.lights.poll_once()
-assert fake.last(f"conga/{N}/camera_dark") == "OFF"       # hold
-light["age_s"] = 30; br.lights.poll_once()
-assert fake.last(f"conga/{N}/camera_dark") == "unknown"   # muestra vieja
+assert json.loads(fake.last(f"conga/{N}/light"))["streaming"] is True
+light(s, 920); time.sleep(0.15); assert dark() == "ON"                 # hold
+light(s, 400); assert wait(lambda: dark() == "OFF")
+light(s, 920); time.sleep(0.15); assert dark() == "OFF"                # hold
+light(s, 960, age=30); assert wait(lambda: dark() == "unknown")        # muestra vieja
 assert json.loads(fake.last(f"conga/{N}/light"))["streaming"] is False
-def boom(): raise OSError("caído")
-br.lights._fetch = boom
-robot.state.state = "returning"; br.lights.poll_once()
-assert fake.last(f"conga/{N}/camera_dark") == "unknown"
+# basura / tipo desconocido / JSON inválido: ignorados, la conexión sigue
+wsend(s, None, raw=b"{no json"); wsend(s, {"t": "otra"}); wsend(s, [1, 2]); wsend(s, None, raw=b"\xff\xfe")
+light(s, 400); assert wait(lambda: dark() == "OFF")
+# ping -> pong
+wsend(s, None, op=9, raw=b"hi"); s.settimeout(2)
+assert s.recv(16) == b"\x8a\x02hi"
+# caducidad: sin light > 15 s -> unknown
+fake_now[0] += 16; L.refresh()
+assert dark() == "unknown" and json.loads(fake.last(f"conga/{N}/light"))["streaming"] is False
+light(s, 400); assert wait(lambda: dark() == "OFF")
+# robot activo pero estado 'returning' con light fresco sigue; al volver a base -> unknown
+robot.state.state = "docked"; L.refresh()
+assert dark() == "unknown"
+robot.state.state = "cleaning"
+
+# trama enorme (> 4 KiB): cierre
+wsend(s, None, raw=b"x" * 5000); assert closed(s); s.close()
+assert wait(lambda: fake.last(f"conga/{N}/sidecar_connected") == "OFF")
 assert not any("SECRETTOKEN" in l for l in logs), "el token no debe salir en el log"
+
+# trama sin máscara: cierre
+s, resp = connect(); hello(s, "SN-REAL")
+s.sendall(b"\x81\x02{}"); assert closed(s); s.close()
+
+# sin SN aprendido: acepta y avisa una sola vez
+robot.cfg = None
+for _ in range(2):
+    s, resp = connect(); hello(s, "lo-que-sea"); light(s, 400)
+    assert wait(lambda: dark() == "OFF"); s.close()
+assert sum("aún no conoce el SN" in l for l in logs) == 1
+robot.cfg = Cfg()
 
 # room_now_id junto a room_now
 robot.state.state = "cleaning"; robot.state.cleaning_room = 2
@@ -106,7 +195,6 @@ robot.state.state = "docked"; br.publish_state()
 assert fake.last(f"conga/{N}/room_now_id") == ""
 
 # --- 4. next_room por destino ---
-L = br.lights
 robot.state.state = "cleaning"; robot.state.cleaning_room = 2
 assert L.on_planner_target(500, 500) is False              # misma habitación: sin cambio
 assert fake.last(f"conga/{N}/next_room") is None
@@ -136,27 +224,29 @@ assert L.on_planner_target(500, 500) is False
 robot.state.state = "cleaning"
 assert L.on_planner_target(500, 500, ts=1.0) is False
 
-# --- 4b. poll_target: destino de camstream /target, confirmado dos veces ---
-tgt = {"wall": 1000, "g": [1.0, -1.0]}
-L._fetch_target = lambda: dict(tgt)
+# --- 4b. destino por websocket: confirmado con dos wall distintos ---
+s, resp = connect(); hello(s, "SN-REAL")
 robot.state.state = "cleaning"; robot.state.cleaning_room = 2
 L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
-t0 = L._clock()
-tgt.update(wall=t0 - 5, g=[3.0, -1.0])
-assert L.poll_target() is False and fake.last(f"conga/{N}/next_room_id") == ""   # 1ª vez: candidato
-assert L.poll_target() is False                                                   # mismo wall: ignorado
-tgt.update(wall=t0 - 3)
-assert L.poll_target() == 3 and fake.last(f"conga/{N}/next_room_id") == "3"     # 2ª vez, otra llamada de ruta
-tgt.update(wall=t0 - 2, g=[1.0, -1.0])                                             # destino en la habitación actual
-assert L.poll_target() is False and fake.last(f"conga/{N}/next_room_id") == "3"
-def boom_t(): raise OSError("x")
-L._fetch_target = boom_t
-assert L.poll_target() is False
+t0 = fake_now[0]
+target(s, t0 - 5, [3.0, -1.0]); time.sleep(0.2)
+assert fake.last(f"conga/{N}/next_room_id") == ""                      # 1ª vez: candidato
+target(s, t0 - 5, [3.0, -1.0]); time.sleep(0.2)                         # mismo wall (reenvío): ignorado
+assert fake.last(f"conga/{N}/next_room_id") == ""
+target(s, t0 - 3, [3.0, -1.0]); assert wait(lambda: fake.last(f"conga/{N}/next_room_id") == "3")
+target(s, t0 - 2, [1.0, -1.0]); time.sleep(0.2)                         # habitación actual: sin cambio
+assert fake.last(f"conga/{N}/next_room_id") == "3"
+target(s, t0 - 1, [0.1, -0.1]); assert wait(lambda: fake.last(f"conga/{N}/next_room_id") == "")  # base
+robot.state.state = "docked"                                           # inactivo: ignorado
+target(s, t0, [3.0, -1.0]); time.sleep(0.2)
+assert fake.last(f"conga/{N}/next_room_id") == ""
+s.close()
+L.stop()
 
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()
 cfg = {t: json.loads(p) for t, p, _ in fake.pubs if t.endswith("/config") and p}
-for obj in ("room_now_id", "next_room", "next_room_id", "light"):
+for obj in ("room_now_id", "next_room", "next_room_id", "light", "sidecar_connected"):
     assert any(t.endswith(f"_{obj}/config") for t in cfg), obj
 cd = [c for t, c in cfg.items() if t.endswith("_camera_dark/config")][0]
 assert cd["state_topic"] == f"conga/{N}/camera_dark" and cd["payload_on"] == "ON"
