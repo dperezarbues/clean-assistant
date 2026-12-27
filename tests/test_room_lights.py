@@ -262,13 +262,13 @@ assert L.on_planner_target(500, 500) is False
 robot.state.state = "cleaning"
 assert L.on_planner_target(500, 500, ts=1.0) is False
 
-# --- 4b. destino por websocket: confirmado con dos wall distintos ---
+# --- 4b. destino por websocket: un avistamiento basta; el mismo wall reenviado se ignora ---
 s, resp = connect(); hello(s, "SN-REAL")
 robot.state.state = "cleaning"; robot.state.cleaning_room = 2
 L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
 t0 = fake_now[0]
-target(s, t0 - 5, [3.0, -1.0]); time.sleep(0.2)
-assert fake.last(f"conga/{N}/next_room_id") == ""                      # 1ª vez: candidato
+target(s, t0 - 5, [3.0, -1.0]); assert wait(lambda: fake.last(f"conga/{N}/next_room_id") == "3")
+L._set_next(None)
 target(s, t0 - 5, [3.0, -1.0]); time.sleep(0.2)                         # mismo wall (reenvío): ignorado
 assert fake.last(f"conga/{N}/next_room_id") == ""
 target(s, t0 - 3, [3.0, -1.0]); assert wait(lambda: fake.last(f"conga/{N}/next_room_id") == "3")
@@ -289,8 +289,7 @@ tt = L._clock()
 def tg(wall, g): return L.on_target({"g": g, "wall": wall})
 assert tg(tt - 4, [1.0, -1.0]) is False                   # waypoint en la 2 (la que deja)
 assert tg(tt - 3, [1.0, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") in (None, "")
-assert tg(tt - 2, [3.0, -1.0]) is False                   # destino en la 3: 1ª vez
-assert tg(tt - 1, [3.0, -1.0]) == 3 and fake.last(f"conga/{N}/next_room_id") == "3"
+assert tg(tt - 2, [3.0, -1.0]) == 3 and fake.last(f"conga/{N}/next_room_id") == "3"   # destino en la 3
 robot.state.state = "docked"; br.publish_state()          # fin: se olvida la última habitación
 assert L._last_room is None
 
@@ -306,8 +305,7 @@ robot.state.cleaning_room = 0; br.publish_state()
 assert L.on_target({"g": [1.0, -1.0], "wall": t4 - 5}) is False      # destino en la 2: la que acaba de dejar
 assert L.on_target({"g": [1.0, -1.0], "wall": t4 - 4}) is False
 assert fake.last(f"conga/{N}/next_room_id") in (None, "")
-assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 3}) is False      # la 3 ya visitada pero de PASO: 1ª vez
-assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 2}) == 3          # 2ª vez: next_room = 3 (se enciende de paso)
+assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 3}) == 3          # la 3 ya visitada pero de PASO: next_room = 3
 assert fake.last(f"conga/{N}/next_room_id") == "3"
 robot.state.cleaning_room = 2; br.publish_state()                    # entra en OTRA (la 2), no en la 3
 assert fake.last(f"conga/{N}/next_room_id") == ""
@@ -321,8 +319,7 @@ def tg2(wall, g, s_): return L.on_target({"g": g, "wall": wall, "s": s_})
 assert tg2(t5 - 6, [1.0, -1.0], [0.5, -1.0]) is False        # waypoint dentro de la 2: la sonda sigue en la 2
 assert tg2(t5 - 5, [1.0, -1.0], [0.4, -1.0]) is False
 assert fake.last(f"conga/{N}/next_room_id") in (None, "")
-assert tg2(t5 - 4, [1.8, -1.0], [1.0, -1.0]) is False         # puerta en la 2 mirando a la 3: 1ª vez
-assert tg2(t5 - 3, [1.8, -1.0], [1.1, -1.0]) == 3             # 2ª vez: next_room = 3
+assert tg2(t5 - 4, [1.8, -1.0], [1.0, -1.0]) == 3             # puerta en la 2 mirando a la 3: next_room = 3
 assert fake.last(f"conga/{N}/next_room_id") == "3"
 assert L._door_probe([1.0, -1.0], None) == [1.0, -1.0]        # sin s: g
 assert L._door_probe([1.0, -1.0], [1.0, -1.05]) == [1.0, -1.0]  # robot casi encima: g
@@ -341,16 +338,10 @@ robot.locate_near = _near
 robot.state.state = "cleaning"; robot.state.cleaning_room = 2; br.publish_state()
 L._set_next(None); L._tgt_wall = None; L._tgt_cand = None; L._sights = {}
 t7 = L._clock()
-assert tg(t7 - 20, [1.5, -1.0]) is False                    # puerta, 1er avistamiento
-assert tg(t7 - 15, [0.5, -1.0]) is False                    # trabajo dentro de la 2: no anuncia ni rompe nada
-assert tg(t7 - 10, [1.5, -1.05]) == 3                       # 2º avistamiento NO seguido: next_room = 3
+assert tg(t7 - 20, [1.5, -1.0]) == 3                        # una puerta (<= 0,40 m de la 3): basta un avistamiento
 assert fake.last(f"conga/{N}/next_room_id") == "3"
 assert tg(t7 - 5, [0.5, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") == "3"   # 1º dentro: aún no
 assert tg(t7 - 4, [0.4, -1.0]) is None and fake.last(f"conga/{N}/next_room_id") == ""     # 2º dentro: se retira
-L._sights = {}; L._tgt_wall = None
-assert tg(t7 - 100, [1.5, -1.0]) is False                   # un avistamiento viejo...
-assert tg(t7 - 1, [1.5, -1.0]) is False                     # ...no cuenta con otro >30 s después
-assert fake.last(f"conga/{N}/next_room_id") in (None, "")
 del robot.locate_near
 robot.state.state = "docked"; br.publish_state()
 

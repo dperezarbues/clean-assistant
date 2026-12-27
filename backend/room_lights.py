@@ -56,7 +56,8 @@ DEFAULT_PORT = 9091
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DOOR_PROBE_M = 0.7         # el destino del planificador es la PUERTA de la siguiente: se mira 0,7 m más allá
 DOOR_NEAR_M = 0.40          # una puerta: la habitación de al lado tiene celdas a <= 0,40 m del destino (reales 0,25-0,35; no-puerta >= 0,45)
-SIGHTING_WINDOW_S = 30.0    # dos avistamientos de la misma habitación dentro de esta ventana confirman el anuncio
+SIGHTINGS_NEEDED = 1        # avistamientos de una puerta (<= DOOR_NEAR_M) para anunciar; el límite de distancia ya filtra los que no lo son
+SIGHTING_WINDOW_S = 30.0    # ventana de avistamientos
 TARGET_MAX_AGE_S = 120.0   # un destino más viejo que esto se ignora
 
 
@@ -412,7 +413,7 @@ class RoomLights:
             return False
         ws = [w2 for w2 in self._sights.get(cand, []) if wall - w2 <= SIGHTING_WINDOW_S] + [wall]
         self._sights[cand] = ws
-        if len(ws) >= 2:
+        if len(ws) >= SIGHTINGS_NEEDED:
             return self.on_planner_target(g[0], g[1], ts=wall, frame="m", room_id=cand)
         return False
 
