@@ -289,6 +289,23 @@ assert tg(tt - 1, [3.0, -1.0]) == 3 and fake.last(f"conga/{N}/next_room_id") == 
 robot.state.state = "docked"; br.publish_state()          # fin: se olvida la última habitación
 assert L._last_room is None
 
+# --- 4d. habitaciones ya visitadas no son "la siguiente"; entrar en otra distinta limpia el anuncio ---
+robot.state.state = "cleaning"; robot.state.cleaning_room = 0; br.publish_state()
+robot.state.state = "docked"; br.publish_state()                     # reinicia visited
+robot.state.state = "cleaning"; robot.state.cleaning_room = 3; br.publish_state()
+robot.state.cleaning_room = 0; br.publish_state()
+L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
+t4 = L._clock()
+robot.state.cleaning_room = 2; br.publish_state()                    # visitó 3 y ahora 2
+robot.state.cleaning_room = 0; br.publish_state()
+assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 3}) is False      # destino en la 3: ya visitada
+assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 2}) is False
+assert fake.last(f"conga/{N}/next_room_id") in (None, "")
+L._set_next(3)                                                       # anuncio erróneo ya publicado
+robot.state.cleaning_room = 2; br.publish_state()                    # entra en OTRA (la 2), no en la 3
+assert fake.last(f"conga/{N}/next_room_id") == ""
+robot.state.state = "docked"; br.publish_state()
+
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()
 cfg = {t: json.loads(p) for t, p, _ in fake.pubs if t.endswith("/config") and p}
