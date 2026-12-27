@@ -50,6 +50,38 @@ try:
 except ValueError:
     pass
 
+# --- 2b. RealRobot.locate sobre la rejilla del mapa (backend 'new', el de producción) ---
+from conga_core.robot import RealRobot
+from conga_core import map as cmap
+W_, H_ = cmap.GRID_W, cmap.GRID_H
+g_ = bytearray(W_ * H_)
+def block(v, x0, x1, y0, y1):
+    for yy in range(y0, y1):
+        for xx in range(x0, x1):
+            g_[yy * W_ + xx] = v
+block(17, 100, 140, 100, 140)     # Cocina
+block(18, 140, 200, 100, 140)     # Salón, pegada a la cocina (sin pared)
+block(18 + cmap.CLEANED_OFFSET, 180, 200, 100, 140)   # parte ya limpiada del salón
+block(255, 139, 141, 100, 104)    # trozo de "puerta"/pared entre ambas
+mp = cmap.build_map({"grid": bytes(g_), "rooms": [(17, "Cocina", 1, 1), (18, "Salón", 1, 1)],
+                     "map_name": "t", "params": {"min_x": -20.0, "min_y": -20.0, "res": 0.05},
+                     "pose": {"x": (110 + 0.0) * 0.05 - 20.0, "y": (110) * 0.05 - 20.0, "angle": 3.14},
+                     "robot": None, "zones": []})
+rr = object.__new__(RealRobot); rr.map = mp
+def cellm(cx, cy): return (cx * 0.05 - 20.0, cy * 0.05 - 20.0)
+assert rr.locate(*cellm(120, 120)) == ("dock", None)            # junto a la base (radio 0,8 m)
+assert rr.locate(*cellm(120, 135)) == ("room", 17)              # a más de 0,8 m de la base
+assert rr.locate(*cellm(170, 120)) == ("room", 18)
+assert rr.locate(*cellm(190, 120)) == ("room", 18)              # celda ya limpiada = misma habitación
+assert rr.locate(*cellm(140, 101))[0] == "room"                 # puerta/pared: la habitación más cercana
+assert rr.locate(*cellm(500, 500)) == (None, None)              # fuera de todo
+try:
+    rr.locate(0, 0, "pose"); raise SystemExit("frame inválido debería fallar")
+except ValueError:
+    pass
+rr2 = object.__new__(RealRobot); rr2.map = None
+assert rr2.locate(0, 0) == (None, None)                         # sin mapa
+
 # --- 3. bridge + lights con robot simulado, servidor websocket de extremo a extremo ---
 import base64, socket, struct, time, hashlib
 ENV = {"MQTT_HOST": "localhost", "CAMSTREAM_TOKEN": "SECRETTOKEN", "SIDECAR_PORT": "0"}

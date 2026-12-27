@@ -345,6 +345,7 @@ class RoomLights:
         self._tgt_wall = wall
         locate = getattr(self.m.robot, "locate", None)
         if locate is None:
+            self._log_once("[luces] este backend no tiene locate(): next_room desactivado")
             return False
         kind, rid = locate(g[0], g[1], "m")
         if kind == "dock":
@@ -419,6 +420,7 @@ class RoomLights:
             return False
         locate = getattr(self.m.robot, "locate", None)
         if locate is None:
+            self._log_once("[luces] este backend no tiene locate(): next_room desactivado")
             return False
         kind, rid = locate(x, y, frame)
         with self._lock:

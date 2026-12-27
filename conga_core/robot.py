@@ -629,6 +629,64 @@ class RealRobot:
                 self._fast_n0 //= 2
         self._fast_set_pose(x, y, a)
 
+    DOCK_RADIUS_M = 0.8        # el objetivo "volver a base" del planificador queda a ~0.7 m del cargador
+    LOCATE_NEAR_CELLS = 6      # puerta/pared: se busca la habitación más cercana hasta ~0.3 m
+
+    def locate(self, x, y, frame="m"):
+        """Clasifica un punto del mundo en metros (el marco del planificador y de robot_world):
+        ('dock', None) | ('room', id) | (None, None). Usa la rejilla del último mapa: valor = id de
+        habitación, id + 50 = ya limpiada. Misma interfaz que RobEyeRobot.locate (solo frame 'm')."""
+        if frame != "m":
+            raise ValueError(f"frame desconocido: {frame}")
+        m = self.map
+        if not m or not m.get("cells_b64") or not m.get("bbox") or not m.get("world"):
+            return (None, None)
+        w, bb = m["world"], m["bbox"]
+        res = w.get("res") or 0.05
+        cx = (float(x) - w.get("min_x", -20.0)) / res - bb[0]
+        cy = (float(y) - w.get("min_y", -20.0)) / res - bb[1]
+        ch = m.get("charger")
+        if ch and ch.get("x") is not None:
+            if (cx - ch["x"]) ** 2 + (cy - ch["y"]) ** 2 <= (self.DOCK_RADIUS_M / res) ** 2:
+                return ("dock", None)
+        grid = self._locate_grid(m)
+        W, H = bb[2], bb[3]
+        names = {r["id"] for r in m.get("rooms", []) if r.get("named", True)}
+        ix, iy = int(round(cx)), int(round(cy))
+        def room_at(i, j):
+            if not (0 <= i < W and 0 <= j < H):
+                return None
+            v = grid[j * W + i]
+            if v in names:
+                return v
+            if v - cmap.CLEANED_OFFSET in names:
+                return v - cmap.CLEANED_OFFSET
+            return None
+        r = room_at(ix, iy)
+        if r is not None:
+            return ("room", r)
+        for d in range(1, self.LOCATE_NEAR_CELLS + 1):      # anillo cada vez mayor: la más cercana
+            best = None
+            for j in range(iy - d, iy + d + 1):
+                for i in range(ix - d, ix + d + 1):
+                    if max(abs(i - ix), abs(j - iy)) != d:
+                        continue
+                    r = room_at(i, j)
+                    if r is not None:
+                        dd = (i - cx) ** 2 + (j - cy) ** 2
+                        if best is None or dd < best[0]:
+                            best = (dd, r)
+            if best:
+                return ("room", best[1])
+        return (None, None)
+
+    def _locate_grid(self, m):
+        key = m.get("cells_b64")
+        if getattr(self, "_loc_key", None) is not key:
+            self._loc_grid = base64.b64decode(key)
+            self._loc_key = key
+        return self._loc_grid
+
     def _fast_set_pose(self, x, y, a):
         m = self.map
         if not m or not m.get("bbox") or not m.get("world"):
