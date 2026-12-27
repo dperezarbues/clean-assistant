@@ -55,6 +55,8 @@ IDLE_S = 30.0              # sin ninguna trama (ni ping) en este tiempo -> se ci
 DEFAULT_PORT = 9091
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DOOR_PROBE_M = 0.7         # el destino del planificador es la PUERTA de la siguiente: se mira 0,7 m más allá
+DOOR_NEAR_M = 0.40          # una puerta: la habitación de al lado tiene celdas a <= 0,40 m del destino (reales 0,25-0,35; no-puerta >= 0,45)
+SIGHTING_WINDOW_S = 30.0    # dos avistamientos de la misma habitación dentro de esta ventana confirman el anuncio
 TARGET_MAX_AGE_S = 120.0   # un destino más viejo que esto se ignora
 
 
@@ -80,6 +82,7 @@ class RoomLights:
         self.port = None             # puerto real una vez escuchando
         self._tgt_wall = None        # wall del último destino ya visto
         self._tgt_cand = None        # (id de habitación, wall) pendiente de confirmar
+        self._sights = {}            # id de habitación -> walls de destinos recientes que apuntan a ella
         self._last_room = None       # última habitación en la que estuvo: sus waypoints no son 'la siguiente'
         self._visited = set()        # habitaciones en las que ha entrado (informativo): una ya visitada SÍ puede ser 'la siguiente' si es de paso
         self._clock = clock
@@ -370,34 +373,47 @@ class RoomLights:
         kind, rid = locate(g[0], g[1], "m")
         if kind == "dock":
             self._tgt_cand = None
+            self._sights = {}
             return self.on_planner_target(g[0], g[1], ts=wall, frame="m")
-        pr = self._door_probe(g, s)
-        if pr is not g:                                  # la habitación al otro lado de la puerta
-            pk, prid = locate(pr[0], pr[1], "m")
-            if pk == "room":
-                kind, rid = pk, prid
-        if kind != "room":
+        own = rid if kind == "room" else None
+        cur = self.current_room_id()
+        # La puerta: el destino cae pegado a la habitación de al lado (el robot la cruza). Sin locate_near
+        # (otro backend) se usa la sonda por el rumbo.
+        cand, door = own, None
+        near = getattr(self.m.robot, "locate_near", None)
+        if near is not None:
+            hit = near(g[0], g[1], own, DOOR_NEAR_M)
+            door = hit[0] if hit else None
+        else:
+            pr = self._door_probe(g, s)
+            if pr is not g:
+                pk, prid = locate(pr[0], pr[1], "m")
+                door = prid if pk == "room" and prid != own else None
+        if door is not None:
+            cand = door
+        if cand is None:
             self._tgt_cand = None
             return False
-        if rid == self.current_room_id():
-            # Trabajo dentro de la habitación actual (zonas sin limpiar, junto a una puerta o no): no es un cambio de
-            # habitación. Si había una anunciada y el robot sigue dos destinos seguidos dentro de la actual, era falsa.
+        if cand == cur and own == cur:
+            # Trabajo dentro de la habitación actual (zonas sin limpiar): no es un cambio de habitación. Si había una
+            # anunciada y el robot sigue dos destinos seguidos dentro de la actual, era falsa.
             if self._next is not None:
-                if self._tgt_cand == ("cur", rid):
+                if self._tgt_cand == ("cur", cur):
                     self._tgt_cand = None
                     with self._lock:
                         self._set_next(None)
                     return None
-                self._tgt_cand = ("cur", rid)
-                return False
-            self._tgt_cand = None
+                self._tgt_cand = ("cur", cur)
+            else:
+                self._tgt_cand = None
             return False
-        if rid == self._last_room:                       # la que acaba de dejar: waypoint, no la siguiente
-            self._tgt_cand = None
+        self._tgt_cand = None
+        if cand == cur or cand == self._last_room:       # la actual o la que acaba de dejar: waypoint, no la siguiente
             return False
-        if self._tgt_cand == rid:
-            return self.on_planner_target(pr[0], pr[1], ts=wall, frame="m")
-        self._tgt_cand = rid
+        ws = [w2 for w2 in self._sights.get(cand, []) if wall - w2 <= SIGHTING_WINDOW_S] + [wall]
+        self._sights[cand] = ws
+        if len(ws) >= 2:
+            return self.on_planner_target(g[0], g[1], ts=wall, frame="m", room_id=cand)
         return False
 
     def _publish_light(self, data):
@@ -441,6 +457,7 @@ class RoomLights:
             elif not self.active():
                 self._last_room = None
                 self._visited = set()
+                self._sights = {}
             # entra en la anunciada, en OTRA distinta (la predicción falló) o termina la limpieza
             if self._next is not None and ((cur is not None and cur != 0) or not self.active()):
                 self._set_next(None)
@@ -455,7 +472,7 @@ class RoomLights:
         self.m._pub(f"conga/{node}/next_room", "" if rid is None else self._room_name(rid))
         self.m._pub(f"conga/{node}/next_room_id", "" if rid is None else str(rid))
 
-    def on_planner_target(self, x, y, ts=None, frame="pose"):
+    def on_planner_target(self, x, y, ts=None, frame="pose", room_id=None):
         """Destino del planificador -> next_room. Reglas (I3): otra habitación -> next_room;
         la actual -> sin cambio; la base -> vacío; fuera de toda habitación -> sin cambio.
         Devuelve el id fijado, None si se vació, o False si no hubo cambio."""
@@ -468,6 +485,8 @@ class RoomLights:
             self._log_once("[luces] este backend no tiene locate(): next_room desactivado")
             return False
         kind, rid = locate(x, y, frame)
+        if room_id is not None and kind != "dock":
+            kind, rid = "room", room_id                  # la habitación de la puerta (puede no ser la del punto)
         with self._lock:
             if kind == "dock":
                 if self._next is not None:

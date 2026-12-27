@@ -80,6 +80,11 @@ try:
     rr.locate(0, 0, "pose"); raise SystemExit("frame inválido debería fallar")
 except ValueError:
     pass
+assert rr.locate_near(*cellm(138, 120), exclude=17)[0] == 18   # pegada al salón: puerta a 0,1 m
+assert rr.locate_near(*cellm(138, 120), exclude=17)[1] < 0.15
+assert rr.locate_near(*cellm(110, 120), exclude=17) is None     # centro de la cocina: el salón queda a >1 m
+assert rr.locate_near(*cellm(138, 120), exclude=18)[0] == 17    # y a la inversa
+assert rr.locate_near(*cellm(500, 500), exclude=None) is None   # fuera de todo
 rr2 = object.__new__(RealRobot); rr2.map = None
 assert rr2.locate(0, 0) == (None, None)                         # sin mapa
 
@@ -327,6 +332,26 @@ L._set_next(3); L._tgt_wall = None; L._tgt_cand = None
 t6 = L._clock()
 assert tg2(t6 - 4, [1.0, -1.0], [0.5, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") == "3"   # 1º dentro: aún no
 assert tg2(t6 - 3, [0.9, -1.0], [0.4, -1.0]) is None and fake.last(f"conga/{N}/next_room_id") == ""     # 2º dentro: se retira
+robot.state.state = "docked"; br.publish_state()
+
+# --- 4f. puerta por distancia (locate_near) y dos avistamientos en 30 s, no necesariamente seguidos ---
+def _near(x, y, exclude=None, max_m=0.4):
+    return (3, 0.3) if 1.4 < x < 1.6 and exclude != 3 else None   # pared-puerta de la 2 a la 3 en x = 1,5
+robot.locate_near = _near
+robot.state.state = "cleaning"; robot.state.cleaning_room = 2; br.publish_state()
+L._set_next(None); L._tgt_wall = None; L._tgt_cand = None; L._sights = {}
+t7 = L._clock()
+assert tg(t7 - 20, [1.5, -1.0]) is False                    # puerta, 1er avistamiento
+assert tg(t7 - 15, [0.5, -1.0]) is False                    # trabajo dentro de la 2: no anuncia ni rompe nada
+assert tg(t7 - 10, [1.5, -1.05]) == 3                       # 2º avistamiento NO seguido: next_room = 3
+assert fake.last(f"conga/{N}/next_room_id") == "3"
+assert tg(t7 - 5, [0.5, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") == "3"   # 1º dentro: aún no
+assert tg(t7 - 4, [0.4, -1.0]) is None and fake.last(f"conga/{N}/next_room_id") == ""     # 2º dentro: se retira
+L._sights = {}; L._tgt_wall = None
+assert tg(t7 - 100, [1.5, -1.0]) is False                   # un avistamiento viejo...
+assert tg(t7 - 1, [1.5, -1.0]) is False                     # ...no cuenta con otro >30 s después
+assert fake.last(f"conga/{N}/next_room_id") in (None, "")
+del robot.locate_near
 robot.state.state = "docked"; br.publish_state()
 
 # --- 5. descubrimiento + retirada ---

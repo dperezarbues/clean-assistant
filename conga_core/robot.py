@@ -680,6 +680,35 @@ class RealRobot:
                 return ("room", best[1])
         return (None, None)
 
+    def locate_near(self, x, y, exclude=None, max_m=0.4):
+        """Habitación más cercana (distinta de `exclude`) con alguna celda a <= max_m del punto, en metros
+        del mundo: (id, distancia_m) o None. Una puerta separa dos habitaciones por 0,25-0,35 m."""
+        m = self.map
+        if not m or not m.get("cells_b64") or not m.get("bbox") or not m.get("world"):
+            return None
+        w, bb = m["world"], m["bbox"]
+        res = w.get("res") or 0.05
+        cx = (float(x) - w.get("min_x", -20.0)) / res - bb[0]
+        cy = (float(y) - w.get("min_y", -20.0)) / res - bb[1]
+        grid = self._locate_grid(m)
+        W, H = bb[2], bb[3]
+        names = {r["id"] for r in m.get("rooms", []) if r.get("named", True)}
+        reach = int(max_m / res) + 1
+        ix, iy = int(round(cx)), int(round(cy))
+        best = None
+        for j in range(iy - reach, iy + reach + 1):
+            for i in range(ix - reach, ix + reach + 1):
+                if not (0 <= i < W and 0 <= j < H):
+                    continue
+                v = grid[j * W + i]
+                rid = v if v in names else (v - cmap.CLEANED_OFFSET if v - cmap.CLEANED_OFFSET in names else None)
+                if rid is None or rid == exclude:
+                    continue
+                d = ((i - cx) ** 2 + (j - cy) ** 2) ** 0.5 * res
+                if d <= max_m and (best is None or d < best[1]):
+                    best = (rid, d)
+        return best
+
     def _locate_grid(self, m):
         key = m.get("cells_b64")
         if getattr(self, "_loc_key", None) is not key:
