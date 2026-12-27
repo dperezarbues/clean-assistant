@@ -298,10 +298,12 @@ L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
 t4 = L._clock()
 robot.state.cleaning_room = 2; br.publish_state()                    # visitó 3 y ahora 2
 robot.state.cleaning_room = 0; br.publish_state()
-assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 3}) is False      # destino en la 3: ya visitada
-assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 2}) is False
+assert L.on_target({"g": [1.0, -1.0], "wall": t4 - 5}) is False      # destino en la 2: la que acaba de dejar
+assert L.on_target({"g": [1.0, -1.0], "wall": t4 - 4}) is False
 assert fake.last(f"conga/{N}/next_room_id") in (None, "")
-L._set_next(3)                                                       # anuncio erróneo ya publicado
+assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 3}) is False      # la 3 ya visitada pero de PASO: 1ª vez
+assert L.on_target({"g": [3.0, -1.0], "wall": t4 - 2}) == 3          # 2ª vez: next_room = 3 (se enciende de paso)
+assert fake.last(f"conga/{N}/next_room_id") == "3"
 robot.state.cleaning_room = 2; br.publish_state()                    # entra en OTRA (la 2), no en la 3
 assert fake.last(f"conga/{N}/next_room_id") == ""
 robot.state.state = "docked"; br.publish_state()

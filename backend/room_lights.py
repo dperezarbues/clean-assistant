@@ -81,7 +81,7 @@ class RoomLights:
         self._tgt_wall = None        # wall del último destino ya visto
         self._tgt_cand = None        # (id de habitación, wall) pendiente de confirmar
         self._last_room = None       # última habitación en la que estuvo: sus waypoints no son 'la siguiente'
-        self._visited = set()        # habitaciones en las que ha entrado en esta limpieza: no son 'la siguiente'
+        self._visited = set()        # habitaciones en las que ha entrado (informativo): una ya visitada SÍ puede ser 'la siguiente' si es de paso
         self._clock = clock
         self._lock = threading.RLock()
         self._dark = "unknown"
@@ -379,7 +379,7 @@ class RoomLights:
         if kind != "room":
             self._tgt_cand = None
             return False
-        if rid == self.current_room_id() or rid in self._visited:    # ya estuvo aquí: waypoint de paso, no la siguiente
+        if rid == self.current_room_id() or rid == self._last_room:   # la actual o la que acaba de dejar: waypoint, no la siguiente
             self._tgt_cand = None
             return False
         if self._tgt_cand == rid:
@@ -460,7 +460,7 @@ class RoomLights:
                 if self._next is not None:
                     self._set_next(None)
                 return None
-            if kind != "room" or rid == self.current_room_id() or rid in self._visited:
+            if kind != "room" or rid == self.current_room_id() or rid == self._last_room:
                 return False
             if rid != self._next:
                 self._set_next(rid)
