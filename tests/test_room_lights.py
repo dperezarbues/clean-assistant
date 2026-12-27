@@ -276,6 +276,19 @@ assert fake.last(f"conga/{N}/next_room_id") == ""
 s.close()
 L.stop()
 
+# --- 4c. en tránsito (cleaning_room 0) los waypoints de la habitación que se acaba de dejar no cuentan ---
+robot.state.state = "cleaning"; robot.state.cleaning_room = 2; br.publish_state()      # en la 2
+robot.state.cleaning_room = 0; br.publish_state()                                      # sale: tránsito
+L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
+tt = L._clock()
+def tg(wall, g): return L.on_target({"g": g, "wall": wall})
+assert tg(tt - 4, [1.0, -1.0]) is False                   # waypoint en la 2 (la que deja)
+assert tg(tt - 3, [1.0, -1.0]) is False and fake.last(f"conga/{N}/next_room_id") in (None, "")
+assert tg(tt - 2, [3.0, -1.0]) is False                   # destino en la 3: 1ª vez
+assert tg(tt - 1, [3.0, -1.0]) == 3 and fake.last(f"conga/{N}/next_room_id") == "3"
+robot.state.state = "docked"; br.publish_state()          # fin: se olvida la última habitación
+assert L._last_room is None
+
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()
 cfg = {t: json.loads(p) for t, p, _ in fake.pubs if t.endswith("/config") and p}

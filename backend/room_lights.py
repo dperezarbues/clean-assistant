@@ -79,6 +79,7 @@ class RoomLights:
         self.port = None             # puerto real una vez escuchando
         self._tgt_wall = None        # wall del último destino ya visto
         self._tgt_cand = None        # (id de habitación, wall) pendiente de confirmar
+        self._last_room = None       # última habitación en la que estuvo: sus waypoints no son 'la siguiente'
         self._clock = clock
         self._lock = threading.RLock()
         self._dark = "unknown"
@@ -354,7 +355,7 @@ class RoomLights:
         if kind != "room":
             self._tgt_cand = None
             return False
-        if rid == self.current_room_id():
+        if rid in (self.current_room_id(), self._last_room):    # la que se acaba de dejar: waypoint de la puerta
             self._tgt_cand = None
             return False
         if self._tgt_cand == rid:
@@ -397,6 +398,10 @@ class RoomLights:
         cur = self.current_room_id()
         self.m._pub(f"conga/{self.m.node}/room_now_id", "" if cur is None else str(cur))
         with self._lock:
+            if cur is not None:
+                self._last_room = cur
+            elif not self.active():
+                self._last_room = None
             if self._next is not None and (cur == self._next or not self.active()):
                 self._set_next(None)
 
@@ -428,7 +433,7 @@ class RoomLights:
                 if self._next is not None:
                     self._set_next(None)
                 return None
-            if kind != "room" or rid == self.current_room_id():
+            if kind != "room" or rid in (self.current_room_id(), self._last_room):
                 return False
             if rid != self._next:
                 self._set_next(rid)
