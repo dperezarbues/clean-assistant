@@ -69,6 +69,7 @@ light = {"age_s": 1.2, "gain_now": 960, "gain_min_30s": 958, "gain_min_120s": 95
 def fetch():
     calls.append(1); return dict(light)
 br.lights._fetch = fetch
+br.lights._fetch_target = lambda: {"wall": None, "g": None}
 
 # sondeo solo activo
 robot.state.state = "docked"
@@ -134,6 +135,23 @@ assert fake.last(f"conga/{N}/next_room_id") == ""
 assert L.on_planner_target(500, 500) is False
 robot.state.state = "cleaning"
 assert L.on_planner_target(500, 500, ts=1.0) is False
+
+# --- 4b. poll_target: destino de camstream /target, confirmado dos veces ---
+tgt = {"wall": 1000, "g": [1.0, -1.0]}
+L._fetch_target = lambda: dict(tgt)
+robot.state.state = "cleaning"; robot.state.cleaning_room = 2
+L._set_next(None); L._tgt_wall = None; L._tgt_cand = None
+t0 = L._clock()
+tgt.update(wall=t0 - 5, g=[3.0, -1.0])
+assert L.poll_target() is False and fake.last(f"conga/{N}/next_room_id") == ""   # 1ª vez: candidato
+assert L.poll_target() is False                                                   # mismo wall: ignorado
+tgt.update(wall=t0 - 3)
+assert L.poll_target() == 3 and fake.last(f"conga/{N}/next_room_id") == "3"     # 2ª vez, otra llamada de ruta
+tgt.update(wall=t0 - 2, g=[1.0, -1.0])                                             # destino en la habitación actual
+assert L.poll_target() is False and fake.last(f"conga/{N}/next_room_id") == "3"
+def boom_t(): raise OSError("x")
+L._fetch_target = boom_t
+assert L.poll_target() is False
 
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()

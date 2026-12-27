@@ -45,11 +45,14 @@ def dark_state(prev, gain_min, streaming, age_s):
 
 
 class RoomLights:
-    def __init__(self, mqtt, env, fetch=None, clock=time.time):
+    def __init__(self, mqtt, env, fetch=None, clock=time.time, fetch_target=None):
         self.m = mqtt
         self.url = (env("CAMSTREAM_URL", DEFAULT_URL) or DEFAULT_URL).rstrip("/")
         self._token = env("CAMSTREAM_TOKEN", "") or ""
         self._fetch = fetch or self._http_get
+        self._fetch_target = fetch_target or self._http_get_target
+        self._tgt_wall = None        # wall del último destino ya visto
+        self._tgt_cand = None        # (id de habitación, wall) pendiente de confirmar
         self._clock = clock
         self._lock = threading.RLock()
         self._dark = "unknown"
@@ -88,6 +91,12 @@ class RoomLights:
         with urllib.request.urlopen(req, timeout=3) as r:
             return json.loads(r.read().decode("utf-8"))
 
+    def _http_get_target(self):
+        req = urllib.request.Request(self.url + "/target",
+                                     headers={"Authorization": f"Bearer {self._token}"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return json.loads(r.read().decode("utf-8"))
+
     def active(self) -> bool:
         return getattr(self.m.robot.state, "state", None) in ACTIVE_STATES
 
@@ -103,6 +112,35 @@ class RoomLights:
             self._log_once(f"[luces] camstream no responde ({type(e).__name__})")
             data = None
         self._publish_light(data)
+        self.poll_target()
+
+    def poll_target(self):
+        """Destino del planificador (camstream GET /target, metros) -> on_planner_target.
+        Un destino nuevo (wall distinto) que cae en otra habitación debe verse DOS veces seguidas
+        (dos llamadas de ruta) en la misma habitación antes de fijar next_room; la base vacía al instante."""
+        try:
+            d = self._fetch_target()
+        except Exception as e:
+            self._log_once(f"[luces] /target no responde ({type(e).__name__})")
+            return False
+        g, wall = (d or {}).get("g"), (d or {}).get("wall")
+        if not g or wall is None or wall == self._tgt_wall:
+            return False
+        self._tgt_wall = wall
+        locate = getattr(self.m.robot, "locate", None)
+        if locate is None:
+            return False
+        kind, rid = locate(g[0], g[1], "m")
+        if kind == "dock":
+            self._tgt_cand = None
+            return self.on_planner_target(g[0], g[1], ts=wall, frame="m")
+        if kind != "room":
+            self._tgt_cand = None
+            return False
+        if self._tgt_cand == rid:
+            return self.on_planner_target(g[0], g[1], ts=wall, frame="m")
+        self._tgt_cand = rid
+        return False
 
     def _publish_light(self, data):
         with self._lock:
