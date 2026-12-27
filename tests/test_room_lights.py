@@ -21,11 +21,12 @@ class FakeClient:
 
 # --- 1. histéresis pura ---
 assert dark_state("unknown", 960, True, 1) == "ON"
-assert dark_state("ON", 899, True, 1) == "OFF"
-assert dark_state("ON", 949, True, 1) == "ON"        # entre 900 y 950 mantiene
-assert dark_state("OFF", 949, True, 1) == "OFF"
-assert dark_state("OFF", 950, True, 1) == "ON"
-assert dark_state("unknown", 920, True, 1) == "unknown"   # sin historia, entre medias
+assert dark_state("ON", 599, True, 1) == "OFF"
+assert dark_state("ON", 749, True, 1) == "ON"        # entre 600 y 750 mantiene
+assert dark_state("ON", 819, True, 1) == "ON"        # dip real visto en una sala oscura
+assert dark_state("OFF", 749, True, 1) == "OFF"
+assert dark_state("OFF", 750, True, 1) == "ON"
+assert dark_state("unknown", 700, True, 1) == "unknown"   # sin historia, entre medias
 assert dark_state("ON", 960, False, 1) == "unknown"        # no streaming
 assert dark_state("ON", 960, True, 15) == "unknown"        # muestra vieja
 assert dark_state("ON", None, True, 1) == "unknown"
@@ -182,9 +183,9 @@ robot.state.state = "cleaning"; robot.state.cleaning_room = 2
 light(s, 958); assert wait(lambda: dark() == "ON")
 assert json.loads(fake.last(f"conga/{N}/light"))["gain_min_30s"] == 958
 assert json.loads(fake.last(f"conga/{N}/light"))["streaming"] is True
-light(s, 920); time.sleep(0.15); assert dark() == "ON"                 # hold
+light(s, 700); time.sleep(0.15); assert dark() == "ON"                 # hold
 light(s, 400); assert wait(lambda: dark() == "OFF")
-light(s, 920); time.sleep(0.15); assert dark() == "OFF"                # hold
+light(s, 700); time.sleep(0.15); assert dark() == "OFF"                # hold
 light(s, 960, age=30); assert wait(lambda: dark() == "unknown")        # muestra vieja
 assert json.loads(fake.last(f"conga/{N}/light"))["streaming"] is False
 # basura / tipo desconocido / JSON inválido: ignorados, la conexión sigue

@@ -2,7 +2,7 @@
 
 CA solo PUBLICA datos para Home Assistant; las decisiones de encender/apagar son de HA.
   conga/<node>/light            JSON {streaming, age_s, gain_now, gain_min_30s, gain_min_120s}
-  conga/<node>/camera_dark      ON | OFF | unknown (histéresis: OFF < 900, ON >= 950, entre medias se mantiene)
+  conga/<node>/camera_dark      ON | OFF | unknown (histéresis: OFF < 600, ON >= 750, entre medias se mantiene)
   conga/<node>/room_now_id      id de la habitación actual ('' si ninguna), junto a room_now (nombre)
   conga/<node>/next_room        nombre de la PRÓXIMA habitación ('' si ninguna)
   conga/<node>/next_room_id     id de la próxima habitación ('' si ninguna)
@@ -46,8 +46,8 @@ from backend.i18n import t
 from conga_core import ws
 
 ACTIVE_STATES = ("cleaning", "mapping", "returning", "paused")
-DARK_MIN_GAIN = 950        # >= esto: oscuro (ON)
-LIT_MAX_GAIN = 900         # <  esto: iluminado (OFF)
+DARK_MIN_GAIN = 750        # >= esto: oscuro (ON). 2026-12-27: sala oscura real 787-960, claras <= 476
+LIT_MAX_GAIN = 600         # <  esto: iluminado (OFF)
 FRESH_S = 15.0             # edad máxima de la muestra para fiarse
 MAX_FRAME = 4096          # tramas del robot mayores se rechazan
 HANDSHAKE_S = 5.0
