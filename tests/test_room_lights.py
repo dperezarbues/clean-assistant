@@ -306,6 +306,21 @@ robot.state.cleaning_room = 2; br.publish_state()                    # entra en 
 assert fake.last(f"conga/{N}/next_room_id") == ""
 robot.state.state = "docked"; br.publish_state()
 
+# --- 4e. la puerta: el destino cae en el lado de la habitación actual; se mira 0,7 m más allá ---
+robot.state.state = "cleaning"; robot.state.cleaning_room = 2; br.publish_state()
+L._set_next(None); L._tgt_wall = None; L._tgt_cand = None; L._visited = {2}
+t5 = L._clock()
+def tg2(wall, g, s_): return L.on_target({"g": g, "wall": wall, "s": s_})
+assert tg2(t5 - 6, [1.0, -1.0], [0.5, -1.0]) is False        # waypoint dentro de la 2: la sonda sigue en la 2
+assert tg2(t5 - 5, [1.0, -1.0], [0.4, -1.0]) is False
+assert fake.last(f"conga/{N}/next_room_id") in (None, "")
+assert tg2(t5 - 4, [1.8, -1.0], [1.0, -1.0]) is False         # puerta en la 2 mirando a la 3: 1ª vez
+assert tg2(t5 - 3, [1.8, -1.0], [1.1, -1.0]) == 3             # 2ª vez: next_room = 3
+assert fake.last(f"conga/{N}/next_room_id") == "3"
+assert L._door_probe([1.0, -1.0], None) == [1.0, -1.0]        # sin s: g
+assert L._door_probe([1.0, -1.0], [1.0, -1.05]) == [1.0, -1.0]  # robot casi encima: g
+robot.state.state = "docked"; br.publish_state()
+
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()
 cfg = {t: json.loads(p) for t, p, _ in fake.pubs if t.endswith("/config") and p}
