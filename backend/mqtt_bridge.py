@@ -686,11 +686,15 @@ class MqttBridge:
         """Id de la habitación que el robot limpia AHORA: cleaning_roomId o, si el robot no lo informa y se pidió
         limpiar UNA sola habitación hace poco (limpieza de una habitación: no informa), esa. None si ninguna."""
         s = self.robot.state
-        if s.state not in ("cleaning", "mapping", "paused"):
+        if s.state not in ("cleaning", "mapping", "paused", "returning"):
             return None
         rid = getattr(s, "cleaning_room", None)
         if rid:
             return rid
+        if s.state == "returning":
+            # volviendo a la base el robot no informa habitación: la de su pose (el camino de vuelta también necesita luz)
+            loc = getattr(self.robot, "locate_robot", None)
+            return loc() if loc is not None else None
         pts, pids = getattr(self.robot, "planned_rooms", (0.0, [])) or (0.0, [])
         if len(pids) == 1 and time.time() - pts < 4 * 3600:
             # El robot no dice dónde está: la habitación pedida NO es dónde está (sale de la base, cruza el pasillo).

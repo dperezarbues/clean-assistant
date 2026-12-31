@@ -446,7 +446,7 @@ class RoomLights:
         if f is not None:                                # misma regla que room_now (limpieza de una sola habitación)
             return f() or None
         s = self.m.robot.state
-        if s.state not in ("cleaning", "mapping", "paused"):
+        if s.state not in ("cleaning", "mapping", "paused", "returning"):
             return None
         return getattr(s, "cleaning_room", None) or None
 

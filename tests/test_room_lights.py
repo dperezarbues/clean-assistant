@@ -369,6 +369,16 @@ robot.locate_robot = lambda: 2
 br.publish_state(); assert L.current_room_id() == 2
 del robot.locate_robot
 del robot.planned_rooms
+
+# --- 4h. volviendo a la base: room_now_id sigue la pose (para apagar la sala que se deja y encender la que se cruza a oscuras) ---
+robot.state.state = "returning"; robot.state.cleaning_room = 0
+robot.locate_robot = lambda: 3
+br.publish_state(); assert L.current_room_id() == 3 and fake.last(f"conga/{N}/room_now_id") == "3"
+robot.locate_robot = lambda: None                                   # en la base / tránsito
+br.publish_state(); assert L.current_room_id() is None and fake.last(f"conga/{N}/room_now_id") == ""
+robot.state.cleaning_room = 2; br.publish_state(); assert L.current_room_id() == 2   # si el robot informa la habitación, esa
+robot.state.cleaning_room = 0
+del robot.locate_robot
 robot.state.state = "docked"; br.publish_state()
 
 # --- 5. descubrimiento + retirada ---
