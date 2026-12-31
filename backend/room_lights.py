@@ -442,6 +442,9 @@ class RoomLights:
 
     # ---------------- habitación actual / próxima ----------------
     def current_room_id(self):
+        f = getattr(self.m, "_current_room_id", None)
+        if f is not None:                                # misma regla que room_now (limpieza de una sola habitación)
+            return f() or None
         s = self.m.robot.state
         if s.state not in ("cleaning", "mapping", "paused"):
             return None

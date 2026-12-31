@@ -345,6 +345,17 @@ assert tg(t7 - 4, [0.4, -1.0]) is None and fake.last(f"conga/{N}/next_room_id") 
 del robot.locate_near
 robot.state.state = "docked"; br.publish_state()
 
+# --- 4g. limpieza de UNA habitación: el robot no informa cleaning_roomId; room_now_id sigue a room_now ---
+import time as _t
+robot.planned_rooms = (_t.time(), [2])
+robot.state.state = "cleaning"; robot.state.cleaning_room = 0; br.publish_state()
+assert L.current_room_id() == 2 and fake.last(f"conga/{N}/room_now_id") == "2"
+robot.planned_rooms = (_t.time(), [2, 3])                           # varias: no se sabe cuál
+br.publish_state()
+assert L.current_room_id() is None and fake.last(f"conga/{N}/room_now_id") == ""
+del robot.planned_rooms
+robot.state.state = "docked"; br.publish_state()
+
 # --- 5. descubrimiento + retirada ---
 br.publish_discovery()
 cfg = {t: json.loads(p) for t, p, _ in fake.pubs if t.endswith("/config") and p}

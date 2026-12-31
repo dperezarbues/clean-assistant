@@ -682,6 +682,20 @@ class MqttBridge:
         if self._persist:
             self._persist()
 
+    def _current_room_id(self):
+        """Id de la habitación que el robot limpia AHORA: cleaning_roomId o, si el robot no lo informa y se pidió
+        limpiar UNA sola habitación hace poco (limpieza de una habitación: no informa), esa. None si ninguna."""
+        s = self.robot.state
+        if s.state not in ("cleaning", "mapping", "paused"):
+            return None
+        rid = getattr(s, "cleaning_room", None)
+        if rid:
+            return rid
+        pts, pids = getattr(self.robot, "planned_rooms", (0.0, [])) or (0.0, [])
+        if len(pids) == 1 and time.time() - pts < 4 * 3600:
+            return pids[0]
+        return None
+
     def _current_room_name(self):
         """Nombre de la habitación que el robot limpia AHORA (cleaning_roomId), o '—' si no
         está limpiando/mapeando. Un id sin nombre en el mapa (segmento temporal) sale como
