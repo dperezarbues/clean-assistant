@@ -680,6 +680,16 @@ class RealRobot:
                 return ("room", best[1])
         return (None, None)
 
+    def locate_robot(self):
+        """Id de la habitación en la que está el robot AHORA según su última pose (robot_world, metros), o None
+        (base, tránsito, sin pose)."""
+        m = self.map
+        rw = (m or {}).get("robot_world")
+        if not rw or rw.get("x") is None or rw.get("y") is None:
+            return None
+        kind, rid = self.locate(rw["x"], rw["y"], "m")
+        return rid if kind == "room" else None
+
     def locate_near(self, x, y, exclude=None, max_m=0.4):
         """Habitación más cercana (distinta de `exclude`) con alguna celda a <= max_m del punto, en metros
         del mundo: (id, distancia_m) o None. Una puerta separa dos habitaciones por 0,25-0,35 m."""

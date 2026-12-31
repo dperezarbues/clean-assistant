@@ -693,7 +693,10 @@ class MqttBridge:
             return rid
         pts, pids = getattr(self.robot, "planned_rooms", (0.0, [])) or (0.0, [])
         if len(pids) == 1 and time.time() - pts < 4 * 3600:
-            return pids[0]
+            # El robot no dice dónde está: la habitación pedida NO es dónde está (sale de la base, cruza el pasillo).
+            # Con pose conocida se usa la real; sin locate_robot (otros backends) se mantiene la pedida.
+            loc = getattr(self.robot, "locate_robot", None)
+            return loc() if loc is not None else pids[0]
         return None
 
     def _current_room_name(self):

@@ -87,6 +87,13 @@ assert rr.locate_near(*cellm(138, 120), exclude=18)[0] == 17    # y a la inversa
 assert rr.locate_near(*cellm(500, 500), exclude=None) is None   # fuera de todo
 rr2 = object.__new__(RealRobot); rr2.map = None
 assert rr2.locate(0, 0) == (None, None)                         # sin mapa
+rr.map["robot_world"] = {"x": cellm(170, 120)[0], "y": cellm(170, 120)[1]}
+assert rr.locate_robot() == 18                                  # pose en el salón
+rr.map["robot_world"] = {"x": cellm(120, 120)[0], "y": cellm(120, 120)[1]}
+assert rr.locate_robot() is None                                # junto a la base: no es una habitación
+rr.map["robot_world"] = None
+assert rr.locate_robot() is None                                # sin pose
+assert rr2.locate_robot() is None                               # sin mapa
 
 # --- 3. bridge + lights con robot simulado, servidor websocket de extremo a extremo ---
 import base64, socket, struct, time, hashlib
@@ -353,6 +360,14 @@ assert L.current_room_id() == 2 and fake.last(f"conga/{N}/room_now_id") == "2"
 robot.planned_rooms = (_t.time(), [2, 3])                           # varias: no se sabe cuál
 br.publish_state()
 assert L.current_room_id() is None and fake.last(f"conga/{N}/room_now_id") == ""
+robot.planned_rooms = (_t.time(), [2])
+robot.locate_robot = lambda: None                                   # sale de la base / en tránsito: NO está en la 2
+br.publish_state(); assert L.current_room_id() is None and fake.last(f"conga/{N}/room_now_id") == ""
+robot.locate_robot = lambda: 3                                      # su pose cae en la 3, no en la pedida
+br.publish_state(); assert L.current_room_id() == 3 and fake.last(f"conga/{N}/room_now_id") == "3"
+robot.locate_robot = lambda: 2
+br.publish_state(); assert L.current_room_id() == 2
+del robot.locate_robot
 del robot.planned_rooms
 robot.state.state = "docked"; br.publish_state()
 
